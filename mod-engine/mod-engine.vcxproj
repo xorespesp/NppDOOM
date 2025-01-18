@@ -1,0 +1,348 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="src\engine_dllmain.cc" />
+    <ClCompile Include="src\doom\am_map.c" />
+    <ClCompile Include="src\doom\doomdef.c" />
+    <ClCompile Include="src\doom\doomgeneric.c" />
+    <ClCompile Include="src\doom\doomstat.c" />
+    <ClCompile Include="src\doom\dstrings.c" />
+    <ClCompile Include="src\doom\dummy.c" />
+    <ClCompile Include="src\doom\d_event.c" />
+    <ClCompile Include="src\doom\d_items.c" />
+    <ClCompile Include="src\doom\d_iwad.c" />
+    <ClCompile Include="src\doom\d_loop.c" />
+    <ClCompile Include="src\doom\d_main.c" />
+    <ClCompile Include="src\doom\d_mode.c" />
+    <ClCompile Include="src\doom\d_net.c" />
+    <ClCompile Include="src\doom\f_finale.c" />
+    <ClCompile Include="src\doom\f_wipe.c" />
+    <ClCompile Include="src\doom\gusconf.c" />
+    <ClCompile Include="src\doom\g_game.c" />
+    <ClCompile Include="src\doom\hu_lib.c" />
+    <ClCompile Include="src\doom\hu_stuff.c" />
+    <ClCompile Include="src\doom\icon.c" />
+    <ClCompile Include="src\doom\info.c" />
+    <ClCompile Include="src\doom\i_cdmus.c" />
+    <ClCompile Include="src\doom\i_endoom.c" />
+    <ClCompile Include="src\doom\i_input.c" />
+    <ClCompile Include="src\doom\i_joystick.c" />
+    <ClCompile Include="src\doom\i_scale.c" />
+    <ClCompile Include="src\doom\i_sound.c" />
+    <ClCompile Include="src\doom\i_system.c" />
+    <ClCompile Include="src\doom\i_timer.c" />
+    <ClCompile Include="src\doom\i_video.c" />
+    <ClCompile Include="src\doom\memio.c" />
+    <ClCompile Include="src\doom\mus2mid.c" />
+    <ClCompile Include="src\doom\m_argv.c" />
+    <ClCompile Include="src\doom\m_bbox.c" />
+    <ClCompile Include="src\doom\m_cheat.c" />
+    <ClCompile Include="src\doom\m_config.c" />
+    <ClCompile Include="src\doom\m_controls.c" />
+    <ClCompile Include="src\doom\m_fixed.c" />
+    <ClCompile Include="src\doom\m_menu.c" />
+    <ClCompile Include="src\doom\m_misc.c" />
+    <ClCompile Include="src\doom\m_random.c" />
+    <ClCompile Include="src\doom\p_ceilng.c" />
+    <ClCompile Include="src\doom\p_doors.c" />
+    <ClCompile Include="src\doom\p_enemy.c" />
+    <ClCompile Include="src\doom\p_floor.c" />
+    <ClCompile Include="src\doom\p_inter.c" />
+    <ClCompile Include="src\doom\p_lights.c" />
+    <ClCompile Include="src\doom\p_map.c" />
+    <ClCompile Include="src\doom\p_maputl.c" />
+    <ClCompile Include="src\doom\p_mobj.c" />
+    <ClCompile Include="src\doom\p_plats.c" />
+    <ClCompile Include="src\doom\p_pspr.c" />
+    <ClCompile Include="src\doom\p_saveg.c" />
+    <ClCompile Include="src\doom\p_setup.c" />
+    <ClCompile Include="src\doom\p_sight.c" />
+    <ClCompile Include="src\doom\p_spec.c" />
+    <ClCompile Include="src\doom\p_switch.c" />
+    <ClCompile Include="src\doom\p_telept.c" />
+    <ClCompile Include="src\doom\p_tick.c" />
+    <ClCompile Include="src\doom\p_user.c" />
+    <ClCompile Include="src\doom\r_bsp.c" />
+    <ClCompile Include="src\doom\r_data.c" />
+    <ClCompile Include="src\doom\r_draw.c" />
+    <ClCompile Include="src\doom\r_main.c" />
+    <ClCompile Include="src\doom\r_plane.c" />
+    <ClCompile Include="src\doom\r_segs.c" />
+    <ClCompile Include="src\doom\r_sky.c" />
+    <ClCompile Include="src\doom\r_things.c" />
+    <ClCompile Include="src\doom\sha1.c" />
+    <ClCompile Include="src\doom\sounds.c" />
+    <ClCompile Include="src\doom\statdump.c" />
+    <ClCompile Include="src\doom\st_lib.c" />
+    <ClCompile Include="src\doom\st_stuff.c" />
+    <ClCompile Include="src\doom\s_sound.c" />
+    <ClCompile Include="src\doom\tables.c" />
+    <ClCompile Include="src\doom\v_video.c" />
+    <ClCompile Include="src\doom\wi_stuff.c" />
+    <ClCompile Include="src\doom\w_checksum.c" />
+    <ClCompile Include="src\doom\w_file.c" />
+    <ClCompile Include="src\doom\w_file_stdc.c" />
+    <ClCompile Include="src\doom\w_main.c" />
+    <ClCompile Include="src\doom\w_wad.c" />
+    <ClCompile Include="src\doom\z_zone.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\engine_api_exports.hh" />
+    <ClInclude Include="src\doom\am_map.h" />
+    <ClInclude Include="src\doom\config.h" />
+    <ClInclude Include="src\doom\deh_main.h" />
+    <ClInclude Include="src\doom\deh_misc.h" />
+    <ClInclude Include="src\doom\deh_str.h" />
+    <ClInclude Include="src\doom\doom.h" />
+    <ClInclude Include="src\doom\doomdata.h" />
+    <ClInclude Include="src\doom\doomdef.h" />
+    <ClInclude Include="src\doom\doomfeatures.h" />
+    <ClInclude Include="src\doom\doomgeneric.h" />
+    <ClInclude Include="src\doom\doomkeys.h" />
+    <ClInclude Include="src\doom\doomstat.h" />
+    <ClInclude Include="src\doom\doomtype.h" />
+    <ClInclude Include="src\doom\dstrings.h" />
+    <ClInclude Include="src\doom\d_englsh.h" />
+    <ClInclude Include="src\doom\d_event.h" />
+    <ClInclude Include="src\doom\d_items.h" />
+    <ClInclude Include="src\doom\d_iwad.h" />
+    <ClInclude Include="src\doom\d_loop.h" />
+    <ClInclude Include="src\doom\d_main.h" />
+    <ClInclude Include="src\doom\d_mode.h" />
+    <ClInclude Include="src\doom\d_player.h" />
+    <ClInclude Include="src\doom\d_textur.h" />
+    <ClInclude Include="src\doom\d_think.h" />
+    <ClInclude Include="src\doom\d_ticcmd.h" />
+    <ClInclude Include="src\doom\f_finale.h" />
+    <ClInclude Include="src\doom\f_wipe.h" />
+    <ClInclude Include="src\doom\gusconf.h" />
+    <ClInclude Include="src\doom\g_game.h" />
+    <ClInclude Include="src\doom\hu_lib.h" />
+    <ClInclude Include="src\doom\hu_stuff.h" />
+    <ClInclude Include="src\doom\info.h" />
+    <ClInclude Include="src\doom\i_cdmus.h" />
+    <ClInclude Include="src\doom\i_endoom.h" />
+    <ClInclude Include="src\doom\i_joystick.h" />
+    <ClInclude Include="src\doom\i_scale.h" />
+    <ClInclude Include="src\doom\i_sound.h" />
+    <ClInclude Include="src\doom\i_swap.h" />
+    <ClInclude Include="src\doom\i_system.h" />
+    <ClInclude Include="src\doom\i_timer.h" />
+    <ClInclude Include="src\doom\i_video.h" />
+    <ClInclude Include="src\doom\memio.h" />
+    <ClInclude Include="src\doom\mus2mid.h" />
+    <ClInclude Include="src\doom\m_argv.h" />
+    <ClInclude Include="src\doom\m_bbox.h" />
+    <ClInclude Include="src\doom\m_cheat.h" />
+    <ClInclude Include="src\doom\m_config.h" />
+    <ClInclude Include="src\doom\m_controls.h" />
+    <ClInclude Include="src\doom\m_fixed.h" />
+    <ClInclude Include="src\doom\m_menu.h" />
+    <ClInclude Include="src\doom\m_misc.h" />
+    <ClInclude Include="src\doom\m_random.h" />
+    <ClInclude Include="src\doom\net_client.h" />
+    <ClInclude Include="src\doom\net_dedicated.h" />
+    <ClInclude Include="src\doom\net_defs.h" />
+    <ClInclude Include="src\doom\net_gui.h" />
+    <ClInclude Include="src\doom\net_io.h" />
+    <ClInclude Include="src\doom\net_loop.h" />
+    <ClInclude Include="src\doom\net_packet.h" />
+    <ClInclude Include="src\doom\net_query.h" />
+    <ClInclude Include="src\doom\net_sdl.h" />
+    <ClInclude Include="src\doom\net_server.h" />
+    <ClInclude Include="src\doom\p_inter.h" />
+    <ClInclude Include="src\doom\p_local.h" />
+    <ClInclude Include="src\doom\p_mobj.h" />
+    <ClInclude Include="src\doom\p_pspr.h" />
+    <ClInclude Include="src\doom\p_saveg.h" />
+    <ClInclude Include="src\doom\p_setup.h" />
+    <ClInclude Include="src\doom\p_spec.h" />
+    <ClInclude Include="src\doom\p_tick.h" />
+    <ClInclude Include="src\doom\r_bsp.h" />
+    <ClInclude Include="src\doom\r_data.h" />
+    <ClInclude Include="src\doom\r_defs.h" />
+    <ClInclude Include="src\doom\r_draw.h" />
+    <ClInclude Include="src\doom\r_local.h" />
+    <ClInclude Include="src\doom\r_main.h" />
+    <ClInclude Include="src\doom\r_plane.h" />
+    <ClInclude Include="src\doom\r_segs.h" />
+    <ClInclude Include="src\doom\r_sky.h" />
+    <ClInclude Include="src\doom\r_state.h" />
+    <ClInclude Include="src\doom\r_things.h" />
+    <ClInclude Include="src\doom\sha1.h" />
+    <ClInclude Include="src\doom\sounds.h" />
+    <ClInclude Include="src\doom\statdump.h" />
+    <ClInclude Include="src\doom\st_lib.h" />
+    <ClInclude Include="src\doom\st_stuff.h" />
+    <ClInclude Include="src\doom\s_sound.h" />
+    <ClInclude Include="src\doom\tables.h" />
+    <ClInclude Include="src\doom\v_patch.h" />
+    <ClInclude Include="src\doom\v_video.h" />
+    <ClInclude Include="src\doom\wi_stuff.h" />
+    <ClInclude Include="src\doom\w_checksum.h" />
+    <ClInclude Include="src\doom\w_file.h" />
+    <ClInclude Include="src\doom\w_main.h" />
+    <ClInclude Include="src\doom\w_merge.h" />
+    <ClInclude Include="src\doom\w_wad.h" />
+    <ClInclude Include="src\doom\z_zone.h" />
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{0e3a702f-1c46-4a49-baff-2ddefa2ffeb5}</ProjectGuid>
+    <RootNamespace>modengine</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutDir>$(SolutionDir)bin\$(Platform)-$(Configuration)</OutDir>
+    <IntDir>$(SolutionDir)build\$(Platform)-$(Configuration)\$(ShortProjectName)</IntDir>
+    <TargetName>NppDOOM-engine</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <OutDir>$(SolutionDir)bin\$(Platform)-$(Configuration)</OutDir>
+    <IntDir>$(SolutionDir)build\$(Platform)-$(Configuration)\$(ShortProjectName)</IntDir>
+    <TargetName>NppDOOM-engine</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;_DEBUG;MODENGINE_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;MODENGINE_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;MODENGINE_EXPORTS;_WINDOWS;_USRDLL;WIN32_LEAN_AND_MEAN;NOMINMAX;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <AssemblerOutput>All</AssemblerOutput>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;MODENGINE_EXPORTS;_WINDOWS;_USRDLL;WIN32_LEAN_AND_MEAN;NOMINMAX;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <AssemblerOutput>All</AssemblerOutput>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+    </Link>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>
