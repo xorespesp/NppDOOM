@@ -51,6 +51,9 @@ namespace
 
         std::filesystem::path plugin_image_path;
         std::filesystem::path resource_dir_path;
+        // Engine argv. Must outlive the engine DLL, so declared before `hDoomMod`.
+        std::array<std::string, 3> engine_args;
+        std::array<char*, 3> engine_argv{};
         std::shared_ptr<std::remove_pointer_t<HMODULE>> hDoomMod;
         pfnCreateDoomEngine fnCreateDoomEngine{ nullptr };
         pfnTickDoomEngine fnTickDoomEngine{ nullptr };
@@ -539,18 +542,18 @@ void PluginImpl::COMMAND_StartDOOM()
     );
 
     {
-        std::array<std::string, 3> args = {
-            s_render_ctx->plugin_image_path.string(),
+        // The engine keeps argv as `myargv` for its lifetime, so it must not live on this stack frame.
+        auto& ctx = *s_render_ctx;
+        ctx.engine_args = {
+            ctx.plugin_image_path.string(),
             "-iwad",
-            (s_render_ctx->resource_dir_path / "doom.wad").string()
+            (ctx.resource_dir_path / "doom.wad").string()
         };
-        
-        std::array<char*, std::size(args)> p_args;
-        for (size_t i = 0; i < args.size(); ++i) {
-            p_args[i] = args[i].data();
+        for (size_t i = 0; i < ctx.engine_args.size(); ++i) {
+            ctx.engine_argv[i] = ctx.engine_args[i].data();
         }
 
-        s_render_ctx->fnCreateDoomEngine(&s_doom, p_args.size(), p_args.data());
+        ctx.fnCreateDoomEngine(&s_doom, static_cast<int>(ctx.engine_argv.size()), ctx.engine_argv.data());
     }
 
     s_render_ctx->flag_update_frame = true;
