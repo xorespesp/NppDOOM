@@ -517,6 +517,12 @@ void PluginImpl::COMMAND_StartDOOM()
     s_render_ctx->active_scintilla_hwnd = currScintillaHwnd;
     s_render_ctx->active_scintilla_buffer_id = currScintillaBufferID;
 
+    // The whole frame is rewritten on every tick, so keep it out of the undo history.
+    // Otherwise every `SCI_REPLACETARGETMINIMAL` call piles up in the undo stack for good.
+    // (Undo collection is a document property, so this only affects the DOOM buffer)
+    ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_SETUNDOCOLLECTION, FALSE, 0);
+    ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_EMPTYUNDOBUFFER, 0, 0);
+
     ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_APPENDTEXT, (WPARAM)s_render_ctx->text_frame_buffer.size(), (LPARAM)s_render_ctx->text_frame_buffer.data());
 
     float widthRatio, heightRatio;
