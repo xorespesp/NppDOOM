@@ -34,6 +34,7 @@
 
 #include "r_local.h"
 #include "r_sky.h"
+#include "dg_gbuffer.h"
 
 
 
@@ -695,6 +696,7 @@ void R_ExecuteSetViewSize (void)
     centeryfrac = centery<<FRACBITS;
     projection = centerxfrac;
 
+#if ORIGCODE
     if (!detailshift)
     {
 	colfunc = basecolfunc = R_DrawColumn;
@@ -709,6 +711,23 @@ void R_ExecuteSetViewSize (void)
 	transcolfunc = R_DrawTranslatedColumnLow;
 	spanfunc = R_DrawSpanLow;
     }
+#else
+    // Same drawers, but each call also records its pixels in the G-buffer (dg_gbuffer.h).
+    if (!detailshift)
+    {
+	colfunc = basecolfunc = R_DrawColumn_GB;
+	fuzzcolfunc = R_DrawFuzzColumn_GB;
+	transcolfunc = R_DrawTranslatedColumn_GB;
+	spanfunc = R_DrawSpan_GB;
+    }
+    else
+    {
+	colfunc = basecolfunc = R_DrawColumnLow_GB;
+	fuzzcolfunc = R_DrawFuzzColumnLow_GB;
+	transcolfunc = R_DrawTranslatedColumnLow_GB;
+	spanfunc = R_DrawSpanLow_GB;
+    }
+#endif
 
     R_InitBuffer (scaledviewwidth, viewheight);
 	

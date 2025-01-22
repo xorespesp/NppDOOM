@@ -34,6 +34,7 @@
 #include "r_local.h"
 
 #include "doomstat.h"
+#include "dg_gbuffer.h"
 
 
 
@@ -400,6 +401,13 @@ R_DrawVisSprite
     patch = W_CacheLumpNum (vis->patch+firstspritelump, PU_CACHE);
 
     dc_colormap = vis->colormap;
+#if !ORIGCODE
+    // The player weapon is drawn from a vissprite on the stack, not from the vissprites array.
+    if (vis >= vissprites && vis < vissprites + MAXVISSPRITES)
+	dg_current_surface = DG_SURFACE_ID(DG_SURFACE_THING, vis - vissprites);
+    else
+	dg_current_surface = DG_SURFACE_ID(DG_SURFACE_WEAPON, 0);
+#endif
     
     if (!dc_colormap)
     {

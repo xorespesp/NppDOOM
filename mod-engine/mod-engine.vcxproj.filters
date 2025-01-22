@@ -42,6 +42,9 @@
     <ClCompile Include="src\doom\doomdef.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\doom\dg_gbuffer.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\doom\doomgeneric.c">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -327,6 +330,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\doom\doomfeatures.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\doom\dg_gbuffer.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\doom\doomgeneric.h">

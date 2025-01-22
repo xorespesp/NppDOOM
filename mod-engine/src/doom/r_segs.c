@@ -31,6 +31,7 @@
 
 #include "r_local.h"
 #include "r_sky.h"
+#include "dg_gbuffer.h"
 
 
 // OPTIMIZE: closed two sided lines as single sided
@@ -108,6 +109,9 @@ R_RenderMaskedSegRange
     //   for horizontal / vertical / diagonal. Diagonal?
     // OPTIMIZE: get rid of LIGHTSEGSHIFT globally
     curline = ds->curline;
+#if !ORIGCODE
+    dg_current_surface = DG_SURFACE_ID(DG_SURFACE_WALL, curline->linedef - lines);
+#endif
     frontsector = curline->frontsector;
     backsector = curline->backsector;
     texnum = texturetranslation[curline->sidedef->midtexture];
@@ -708,6 +712,9 @@ R_StoreWallRange
     if (markfloor)
 	floorplane = R_CheckPlane (floorplane, rw_x, rw_stopx-1);
 
+#if !ORIGCODE
+    dg_current_surface = DG_SURFACE_ID(DG_SURFACE_WALL, curline->linedef - lines);
+#endif
     R_RenderSegLoop ();
 
     

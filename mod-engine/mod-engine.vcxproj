@@ -22,6 +22,7 @@
     <ClCompile Include="src\engine_dllmain.cc" />
     <ClCompile Include="src\doom\am_map.c" />
     <ClCompile Include="src\doom\doomdef.c" />
+    <ClCompile Include="src\doom\dg_gbuffer.c" />
     <ClCompile Include="src\doom\doomgeneric.c" />
     <ClCompile Include="src\doom\doomstat.c" />
     <ClCompile Include="src\doom\dstrings.c" />
@@ -115,6 +116,7 @@
     <ClInclude Include="src\doom\doomdata.h" />
     <ClInclude Include="src\doom\doomdef.h" />
     <ClInclude Include="src\doom\doomfeatures.h" />
+    <ClInclude Include="src\doom\dg_gbuffer.h" />
     <ClInclude Include="src\doom\doomgeneric.h" />
     <ClInclude Include="src\doom\doomkeys.h" />
     <ClInclude Include="src\doom\doomstat.h" />

@@ -42,6 +42,7 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
 #include "doomkeys.h"
 
 #include "doomgeneric.h"
+#include "dg_gbuffer.h"
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -330,7 +331,13 @@ void I_FinishUpdate(void)
         line_in += SCREENWIDTH;
     }
 
+#if !ORIGCODE
+    DG_GBufferResolve();
+#endif
     DG_DrawFrame();
+#if !ORIGCODE
+    DG_GBufferClear();
+#endif
 }
 
 //

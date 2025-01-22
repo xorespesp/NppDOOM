@@ -31,6 +31,7 @@
 
 #include "r_local.h"
 #include "r_sky.h"
+#include "dg_gbuffer.h"
 
 
 
@@ -384,6 +385,14 @@ void R_DrawPlanes (void)
     {
 	if (pl->minx > pl->maxx)
 	    continue;
+#if !ORIGCODE
+	// Flats are keyed by height only, so just height steps (stairs, ledges) become outlines.
+	if (pl->picnum == skyflatnum)
+	    dg_current_surface = DG_SURFACE_ID(DG_SURFACE_SKY, 0);
+	else
+	    dg_current_surface = DG_SURFACE_ID((pl->height < viewz) ? DG_SURFACE_FLOOR : DG_SURFACE_CEILING,
+	                                       pl->height >> FRACBITS);
+#endif
 
 	
 	// sky flat
