@@ -9,16 +9,15 @@
 #include <limits>
 #include <algorithm>
 #include <filesystem>
+#include <vector>
+#include <cmath>
+#include <numbers>
 #include <Windows.h>
 
 #include "console.hh"
 #include "scintilla_utils.hh"
 #include "../../mod-engine/src/engine_api_exports.hh"
-
-__pragma(warning(push))
-__pragma(warning(disable:4819))
-#include <opencv2/opencv.hpp>
-__pragma(warning(pop))
+#include "ascii_raster.hh"
 
 #define UM_STOPDOOM (WM_APP + 0x9000)
 
@@ -26,28 +25,146 @@ class DoomEngine;
 
 namespace 
 {
-    constexpr std::string_view kNewLineCharSet{ "\n" };
-    constexpr size_t kNewLineCharSetSize{ kNewLineCharSet.size() };
-    constexpr int
-        kScreenBufferWidth{ 640/* DOOMGENERIC_RESX */},
-        kScreenBufferHeight{ 400/* DOOMGENERIC_RESX */},
-        kTextFrameWidth{ static_cast<int>(static_cast<float>(kScreenBufferWidth) * 1.0f/* font height ratio */) },
-        kTextFrameHeight{ static_cast<int>(static_cast<float>(kScreenBufferHeight) * 0.375f/* font width ratio */)},
-        kTextFrameStride{ kTextFrameWidth + kNewLineCharSetSize },
-        kTextFrameBufferSize{ kTextFrameStride * kTextFrameHeight };
+    // DOOM draws a 320x200 image meant for a 4:3 screen, so the text grid is fitted to that ratio.
+    constexpr double kTargetAspect{ 4.0 / 3.0 };
+    constexpr int kMinGridCols{ 16 }, kMinGridRows{ 8 };
+    constexpr int kMaxGridCols{ 640 }, kMaxGridRows{ 300 };
 
-    static_assert(kNewLineCharSetSize > 0, "!!");
+    enum class RenderMode
+    {
+        Ascii,          // the frame as text, glyphs picked from the engine G-buffer
+        AsciiColor,     // `Ascii` text with each glyph coloured through a Scintilla style
+        ColorBlock,     // space cells filled with the picture colour
+        SurfaceDebug,   // space cells filled with one colour per G-buffer surface
+    };
+
+    // Colour source of `RenderMode::AsciiColor`.
+    enum class ColorScheme
+    {
+        Surface,        // fixed colour per surface kind; colours change only at surface edges, so few style runs
+        Picture,        // hue of the picture under the cell; many more style runs, and DirectWrite pays per run
+    };
+
+    // Block modes paint cells with value-coloured box indicators. Unlike styles, these don't split Scintilla's
+    // text segments, so they add no draw calls.
+    constexpr bool IsBlockMode(const RenderMode mode) { return mode == RenderMode::ColorBlock || mode == RenderMode::SurfaceDebug; }
+
+    const char* RenderModeName(const RenderMode mode)
+    {
+        switch (mode) {
+        case RenderMode::AsciiColor:   return "ASCII COLOR";
+        case RenderMode::ColorBlock:   return "COLOR BLOCK";
+        case RenderMode::SurfaceDebug: return "SURFACE DEBUG";
+        default:                       return "ASCII";
+        }
+    }
+
+    const char* ColorSchemeName(const ColorScheme scheme)
+    {
+        return (scheme == ColorScheme::Picture) ? "PICTURE" : "SURFACE";
+    }
+
+    // ASCII colour mode styles. Plain text documents only use style 0, so these numbers are free.
+    constexpr int kSurfaceStyleBase{ 1 };       // + surface kind (`DG_SURFACE_NONE` .. `DG_SURFACE_WEAPON`)
+    constexpr int kPictureStyleBase{ 10 };      // + hue bucket (0 grey, 1..6 hues, see `ascii_raster::HueBucket`)
+
+    // Foreground colours for a dark background, 0 = the editor's own text colour.
+    constexpr std::array<COLORREF, 7> kSurfaceColors{
+        0,                      // 2D: status bar, menus, messages
+        RGB(196, 180, 150),     // wall: warm stone
+        RGB(150, 120,  80),     // floor: brown
+        RGB(110, 130, 150),     // ceiling: slate
+        RGB(120, 160, 220),     // sky
+        RGB(255,  90,  70),     // things: monsters, items, corpses
+        RGB(240, 200,  90),     // weapon
+    };
+    constexpr std::array<COLORREF, 7> kPictureColors{
+        0,                      // grey
+        RGB(240,  90,  80),     // red
+        RGB(230, 200,  90),     // yellow
+        RGB(120, 210, 110),     // green
+        RGB(100, 200, 210),     // cyan
+        RGB(120, 140, 240),     // blue
+        RGB(210, 110, 210),     // magenta
+    };
+
+    // The palettes above are made for dark themes; light ones get darker versions.
+    COLORREF AdaptToBackground(const COLORREF color, const bool dark_background)
+    {
+        if (dark_background) { return color; }
+        return RGB(GetRValue(color) * 55 / 100, GetGValue(color) * 55 / 100, GetBValue(color) * 55 / 100);
+    }
+
+    constexpr int kColorLevels{ 6 };            // per channel, 6x6x6 = 216 colours
+    constexpr int kFallbackIndicator{ 9 };      // only used when `NPPM_ALLOCATEINDICATOR` fails
+    constexpr int kStatsLogInterval{ 70 };      // frames, about 2 seconds
+
+    // ASCII mode tuning
+    constexpr double kGamma{ 0.6 };             // global contrast curve, lifts DOOM's dark scenes
+    constexpr float kTextureMix{ 0.3f };        // share of texture brightness in wall and flat tones
+
+    int s_block_indicator{ -1 };
+
+    double QpcNowMs()
+    {
+        static const double freq = [] {
+            LARGE_INTEGER f{};
+            ::QueryPerformanceFrequency(&f);
+            return static_cast<double>(f.QuadPart);
+        }();
+        LARGE_INTEGER c{};
+        ::QueryPerformanceCounter(&c);
+        return static_cast<double>(c.QuadPart) * 1000.0 / freq;
+    }
+
+    // `bgra` as stored by the engine: blue in the low byte.
+    uint32_t QuantizeToIndicatorValue(const uint32_t bgra)
+    {
+        const auto q = [](const uint32_t c) -> uint32_t {
+            const uint32_t level = (c * (kColorLevels - 1) + 127) / 255;
+            return level * 255 / (kColorLevels - 1);
+        };
+        const uint32_t b = bgra & 0xFF, g = (bgra >> 8) & 0xFF, r = (bgra >> 16) & 0xFF;
+        // Scintilla colours are 0xBBGGRR. `SC_INDICVALUEBIT` also keeps black from being 0 (= no indicator).
+        return SC_INDICVALUEBIT | q(r) | (q(g) << 8) | (q(b) << 16);
+    }
+
+    struct FrameStats final
+    {
+        int frames{ 0 }, intervals{ 0 };
+        double convert_ms{ 0 }, sci_ms{ 0 }, paint_ms{ 0 }, interval_ms{ 0 };
+        long long sci_calls{ 0 }, runs{ 0 };
+    };
+
+    // What the text grid is fitted to. The grid is re-evaluated whenever one of these changes.
+    struct GridKey final
+    {
+        sptr_t zoom{ 0 };
+        LONG client_w{ -1 }, client_h{ -1 };
+        bool operator==(const GridKey&) const = default;
+    };
 
     struct RenderContext final
     {
-        std::array<char, kTextFrameBufferSize> text_frame_buffer{};
+        // Text grid fitted to the visible area of the view at the current zoom.
+        int cols{ 0 }, rows{ 0 }, stride{ 0 };          // `stride` = `cols` + '\n'
+        std::vector<char> text_frame_buffer;            // `rows` * `stride`
+        std::vector<uint32_t> prev_cell_values;         // `rows` * `cols`, 0 = not filled yet
+        GridKey grid_key;
+        bool dark_background{ false };
+        ascii_raster::ToneLut gamma_lut{ ascii_raster::MakeGammaLut(kGamma) };
+        ascii_raster::GrayImage gray_frame;             // luma of the current frame
+        std::vector<uint32_t> cell_pixels;              // colour modes: average BGRA per cell
+        std::vector<uint32_t> cell_values;              // colour modes: indicator value per cell
+        ColorScheme color_scheme{ ColorScheme::Surface };
+        bool styles_dark{ false };                      // `dark_background` the colour styles were made for
+        std::vector<char> style_bytes;                  // ASCII colour mode: style of every document byte
+        std::vector<uint8_t> cell_kinds;                // ASCII colour mode: majority surface kind per cell
+
         std::atomic_bool flag_update_frame{ false };
 
         uintptr_t active_scintilla_buffer_id{ 0 };
         HWND active_scintilla_hwnd{ nullptr };
-        size_t frame_begin_pos{ 0 }, frame_end_pos{ 0 };
-
-        cv::Ptr<cv::CLAHE> clache{ cv::createCLAHE(4.0, cv::Size(8, 8)) };
 
         std::filesystem::path plugin_image_path;
         std::filesystem::path resource_dir_path;
@@ -58,17 +175,182 @@ namespace
         pfnCreateDoomEngine fnCreateDoomEngine{ nullptr };
         pfnTickDoomEngine fnTickDoomEngine{ nullptr };
 
+        RenderMode render_mode{ RenderMode::Ascii };
+        RenderMode mode_before_debug{ RenderMode::Ascii };   // mode to return to when the surface debug view closes
+        SciFnDirect sci_fn{ nullptr };
+        sptr_t sci_ptr{ 0 };
+        bool block_view_applied{ false };
+        sptr_t saved_layout_cache{ 0 };
+        FrameStats stats;
+        double last_frame_ms{ 0 };
+
+        // Direct call into the Scintilla view, skipping the window message dispatch.
+        sptr_t Sci(const unsigned int msg, const uptr_t wParam = 0, const sptr_t lParam = 0) const
+        {
+            return sci_fn(sci_ptr, msg, wParam, lParam);
+        }
+
+        void FillTextCells(const char ch)
+        {
+            for (int y = 0; y < rows; ++y) {
+                std::fill_n(&text_frame_buffer[static_cast<size_t>(y) * stride], cols, ch);
+            }
+        }
+
+        // Replaces the whole document with `text_frame_buffer` and drops every colour cell.
+        void ReplaceWholeDocument()
+        {
+            Sci(SCI_SETTARGETRANGE, 0, Sci(SCI_GETLENGTH));
+            Sci(SCI_REPLACETARGET, text_frame_buffer.size(), reinterpret_cast<sptr_t>(text_frame_buffer.data()));
+            if (s_block_indicator >= 0) {
+                Sci(SCI_SETINDICATORCURRENT, s_block_indicator);
+                Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
+            }
+            std::fill(prev_cell_values.begin(), prev_cell_values.end(), 0);
+            Sci(SCI_SETFIRSTVISIBLELINE, 0);
+            Sci(SCI_SETXOFFSET, 0);
+        }
+
+        // Fits a 4:3 grid into the visible area at the current zoom, so zooming the editor trades glyph size for detail.
+        // Recomputed only when zoom or view size changes, so it is cheap to call every frame.
+        void EnsureGrid()
+        {
+            const COLORREF back = static_cast<COLORREF>(Sci(SCI_STYLEGETBACK, STYLE_DEFAULT));
+            dark_background = (GetRValue(back) * 299 + GetGValue(back) * 587 + GetBValue(back) * 114) < 128 * 1000;
+
+            GridKey key;
+            key.zoom = Sci(SCI_GETZOOM);
+            RECT rc{};
+            ::GetClientRect(active_scintilla_hwnd, &rc);
+            key.client_w = rc.right - rc.left;
+            key.client_h = rc.bottom - rc.top;
+            if (key == grid_key && !text_frame_buffer.empty()) { return; }
+            grid_key = key;
+
+            // Cell size at the current zoom. Measuring 10 chars keeps the fractional part of the width.
+            const double cell_w = static_cast<double>(Sci(SCI_TEXTWIDTH, STYLE_DEFAULT, reinterpret_cast<sptr_t>("0000000000"))) / 10.0;
+            const double cell_h = static_cast<double>(Sci(SCI_TEXTHEIGHT, 0));
+            if (cell_w <= 0.0 || cell_h <= 0.0) { return; }
+
+            sptr_t margins_w = Sci(SCI_GETMARGINLEFT) + Sci(SCI_GETMARGINRIGHT);
+            for (int i = 0, n = static_cast<int>(Sci(SCI_GETMARGINS)); i < n; ++i) {
+                margins_w += Sci(SCI_GETMARGINWIDTHN, i);
+            }
+            // One spare column: the line number margin can grow by a digit once the grid is written.
+            const int avail_cols = static_cast<int>((key.client_w - margins_w) / cell_w) - 1;
+            const int avail_rows = static_cast<int>(Sci(SCI_LINESONSCREEN));
+
+            int new_cols = avail_cols, new_rows = avail_rows;
+            if (avail_cols * cell_w > avail_rows * cell_h * kTargetAspect) {
+                new_cols = static_cast<int>(avail_rows * cell_h * kTargetAspect / cell_w);    // height bound
+            }
+            else {
+                new_rows = static_cast<int>(avail_cols * cell_w / kTargetAspect / cell_h);    // width bound
+            }
+            new_cols = std::clamp(new_cols, kMinGridCols, kMaxGridCols);
+            new_rows = std::clamp(new_rows, kMinGridRows, kMaxGridRows);
+            if (new_cols == cols && new_rows == rows) { return; }
+
+            cols = new_cols;
+            rows = new_rows;
+            stride = cols + 1;
+            text_frame_buffer.assign(static_cast<size_t>(rows) * stride, ' ');
+            for (int y = 0; y < rows; ++y) {
+                text_frame_buffer[static_cast<size_t>(y) * stride + cols] = '\n';
+            }
+            prev_cell_values.assign(static_cast<size_t>(rows) * cols, 0);
+            ReplaceWholeDocument();
+
+            LOG_DEBUG("text grid %d x %d (cell %.2f x %.0f px, zoom %d, view %ld x %ld, dark %d)"
+                , cols, rows, cell_w, cell_h, static_cast<int>(key.zoom), key.client_w, key.client_h, dark_background);
+        }
+
+        // View-level settings (not per document): applied while DOOM is on screen, restored on pause/stop.
+        void ApplyBlockViewSettings()
+        {
+            if (block_view_applied) { return; }
+            saved_layout_cache = Sci(SCI_GETLAYOUTCACHE);
+
+            // NOTE: Don't hide the text style to save drawing spaces: hidden text gets zero width and the indicator boxes vanish with it.
+            if (saved_layout_cache < SC_CACHE_PAGE) {
+                Sci(SCI_SETLAYOUTCACHE, SC_CACHE_PAGE);         // text never changes, keep line layouts
+            }
+            Sci(SCI_INDICSETSTYLE, s_block_indicator, INDIC_FULLBOX);
+            Sci(SCI_INDICSETFLAGS, s_block_indicator, SC_INDICFLAG_VALUEFORE);
+            Sci(SCI_INDICSETALPHA, s_block_indicator, SC_ALPHA_OPAQUE);
+            Sci(SCI_INDICSETOUTLINEALPHA, s_block_indicator, SC_ALPHA_OPAQUE);
+            Sci(SCI_INDICSETUNDER, s_block_indicator, FALSE);
+            block_view_applied = true;
+            LOG_DEBUG("block view settings applied (indicator %d, layout cache %d -> %d)",
+                s_block_indicator, static_cast<int>(saved_layout_cache), static_cast<int>(Sci(SCI_GETLAYOUTCACHE)));
+        }
+
+        void RestoreViewSettings()
+        {
+            if (!block_view_applied) { return; }
+            Sci(SCI_SETLAYOUTCACHE, saved_layout_cache);
+            block_view_applied = false;
+            LOG_DEBUG("block view settings restored");
+        }
+
+        // Styles are per view and other documents' lexers redefine them, so this runs again on resume.
+        void ApplyColorStyles()
+        {
+            std::array<char, 256> font{};
+            Sci(SCI_STYLEGETFONT, STYLE_DEFAULT, reinterpret_cast<sptr_t>(font.data()));
+            const sptr_t size = Sci(SCI_STYLEGETSIZEFRACTIONAL, STYLE_DEFAULT);
+            const sptr_t back = Sci(SCI_STYLEGETBACK, STYLE_DEFAULT);
+            const sptr_t plain = Sci(SCI_STYLEGETFORE, STYLE_DEFAULT);
+            const auto define = [&](const int style, const COLORREF fore) {
+                Sci(SCI_STYLESETFONT, style, reinterpret_cast<sptr_t>(font.data()));
+                Sci(SCI_STYLESETSIZEFRACTIONAL, style, size);
+                Sci(SCI_STYLESETBACK, style, back);
+                Sci(SCI_STYLESETFORE, style, fore ? static_cast<sptr_t>(AdaptToBackground(fore, dark_background)) : plain);
+            };
+            for (size_t i = 0; i < kSurfaceColors.size(); ++i) { define(kSurfaceStyleBase + static_cast<int>(i), kSurfaceColors[i]); }
+            for (size_t i = 0; i < kPictureColors.size(); ++i) { define(kPictureStyleBase + static_cast<int>(i), kPictureColors[i]); }
+            styles_dark = dark_background;
+        }
+
+        // Back to style 0 everywhere, when leaving ASCII colour mode.
+        void ClearStyles()
+        {
+            style_bytes.assign(static_cast<size_t>(Sci(SCI_GETLENGTH)), 0);
+            Sci(SCI_STARTSTYLING, 0, 0);
+            Sci(SCI_SETSTYLINGEX, style_bytes.size(), reinterpret_cast<sptr_t>(style_bytes.data()));
+        }
+
+        void SwitchRenderMode(const RenderMode mode)
+        {
+            if (mode == render_mode) { return; }
+            const RenderMode old_mode = render_mode;
+            render_mode = mode;
+            stats = {};
+
+            if (old_mode == RenderMode::AsciiColor) {
+                ClearStyles();
+            }
+            if (IsBlockMode(mode) && !IsBlockMode(old_mode)) {
+                FillTextCells(' ');
+                ReplaceWholeDocument();
+                ApplyBlockViewSettings();
+            }
+            else if (IsBlockMode(mode)) {
+                std::fill(prev_cell_values.begin(), prev_cell_values.end(), 0);   // repaint every cell
+            }
+            else if (IsBlockMode(old_mode)) {
+                Sci(SCI_SETINDICATORCURRENT, s_block_indicator);
+                Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
+                RestoreViewSettings();
+            }
+            if (mode == RenderMode::AsciiColor) {
+                ApplyColorStyles();
+            }
+            LOG_DEBUG("----- RENDER MODE: %s", RenderModeName(mode));
+        }
+
         RenderContext()
         {
-            std::fill(text_frame_buffer.begin(), text_frame_buffer.end(), '@');
-
-            // fill newline chars
-            for (int y = 0; y < kTextFrameHeight; ++y) {
-                constexpr int x = kTextFrameWidth;
-                const int text_index = (y * kTextFrameStride + x) * 1/* kTextFrameChannelSize */;
-                std::memcpy(&text_frame_buffer[text_index], kNewLineCharSet.data(), kNewLineCharSet.size());
-            }
-            
             plugin_image_path = utils::get_current_module_image_path();
             resource_dir_path = plugin_image_path.parent_path();
             LOG_DEBUG("plugin_image_path = %s", plugin_image_path.string().c_str());
@@ -101,66 +383,211 @@ public:
         std::fill(_doom_key_q.begin(), _doom_key_q.end(), 0);
     }
 
-    void OnDrawFrame(
-        uint32_t* screenBuffer,
-        size_t width,
-        size_t height) override
+    void OnDrawFrame(const DoomFrame& frame) override
     {
-        const cv::Mat org_frame(
-            static_cast<int>(height),
-            static_cast<int>(width),
-            CV_8UC4,
-            reinterpret_cast<void*>(screenBuffer),
-            static_cast<size_t>(width * sizeof(uint32_t))
-        );
+        auto& ctx = *s_render_ctx;
+        const double t_begin = QpcNowMs();
+        ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, FALSE, 0);
+        ctx.EnsureGrid();
+        const double t_converted = IsBlockMode(ctx.render_mode)
+            ? _drawColorCells(frame)
+            : _drawAscii(frame);
+        const double t_sci = QpcNowMs();
+        ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, TRUE, 0);
+        ::InvalidateRect(ctx.active_scintilla_hwnd, NULL, FALSE);
+        ::UpdateWindow(ctx.active_scintilla_hwnd); // paint right away so its cost shows up in the stats
+        _accumulateStats(t_begin, t_converted, t_sci, QpcNowMs());
+    }
 
-        //cv::imshow("frame", org_frame);
-        //cv::pollKey();
+private:
+    // Returns the time point (ms) at which the frame conversion finished and Scintilla work begins.
+    static double _drawAscii(const DoomFrame& frame)
+    {
+        auto& ctx = *s_render_ctx;
 
-        cv::Mat gray_frame;
-        cv::cvtColor(org_frame, gray_frame, cv::COLOR_BGRA2GRAY);
-        cv::resize(gray_frame, gray_frame, cv::Size{ kTextFrameWidth, kTextFrameHeight }, 0, 0, cv::InterpolationFlags::INTER_LINEAR);
-        s_render_ctx->clache->apply(gray_frame, gray_frame);
+        ascii_raster::ToGray(frame.screen, static_cast<int>(frame.screen_width), static_cast<int>(frame.screen_height), ctx.gray_frame);
+        const ascii_raster::TextGrid grid{ ctx.cols, ctx.rows, ctx.stride, ctx.text_frame_buffer.data() };
+        ascii_raster::EngineOptions opt;
+        opt.dark_background = ctx.dark_background;
+        opt.tone = &ctx.gamma_lut;
+        opt.texture_mix = kTextureMix;
+        ascii_raster::FromGBuffer(ctx.gray_frame, ascii_raster::GBufferView{ frame.surface, frame.light }, grid, opt);
+        const double t_converted = QpcNowMs();
 
-        static auto getAsciiChar =
-            [](const float intensity, const bool invert = false) -> char {
-                constexpr std::string_view charset{ "@#S%?*+_:`. " };
-                const float ratio = (invert)
-                    ? (1.0f - std::clamp(intensity, 0.0f, 1.0f))
-                    : std::clamp(intensity, 0.0f, 1.0f);
-                const size_t index = static_cast<size_t>(static_cast<float>(charset.size() - 1) * ratio);
-                return charset[index];
-            };
-
-        for (int y = 0; y < kTextFrameHeight; ++y) {
-            for (int x = 0; x < kTextFrameWidth; ++x) {
-                const int text_index = (y * kTextFrameStride + x) * 1/* kTextFrameChannelSize */;
-                const float intensity = static_cast<float>(gray_frame.at<uint8_t>(y, x)) / static_cast<float>(std::numeric_limits<uint8_t>::max());
-                auto& ch = s_render_ctx->text_frame_buffer[text_index];
-                ch = getAsciiChar(intensity);
-            }
-        }
-
-        ::SendMessageW(s_render_ctx->active_scintilla_hwnd, WM_SETREDRAW, FALSE, 0);
         {
             // https://scintillakr.sourceforge.net/ScintillaDoc.html#SCI_SETTARGETRANGE
             // https://scintillakr.sourceforge.net/ScintillaDoc.html#SCI_REPLACETARGETMINIMAL
             // NOTE: Scintilla control has no Unicode mode, so we use (char *) here
 
-            const int orgVLine = (int)::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_GETFIRSTVISIBLELINE, 0, 0);
-            ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_SETTARGETRANGE, 0/*startPos*/, (WPARAM)s_render_ctx->text_frame_buffer.size()/*endPos*/);
+            const int orgVLine = (int)::SendMessageW(ctx.active_scintilla_hwnd, SCI_GETFIRSTVISIBLELINE, 0, 0);
+            ::SendMessageW(ctx.active_scintilla_hwnd, SCI_SETTARGETRANGE, 0/*startPos*/, (WPARAM)ctx.text_frame_buffer.size()/*endPos*/);
+            ::SendMessageW(ctx.active_scintilla_hwnd, SCI_REPLACETARGETMINIMAL, (WPARAM)ctx.text_frame_buffer.size(), (LPARAM)ctx.text_frame_buffer.data());
 
-            //::SendMessageW(s_render_ctx->active_scintilla_hWnd, SCI_SETREADONLY, FALSE, NULL);
-            ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_REPLACETARGETMINIMAL, (WPARAM)s_render_ctx->text_frame_buffer.size(), (LPARAM)s_render_ctx->text_frame_buffer.data());
-            //::SendMessageW(s_render_ctx->active_scintilla_hWnd, SCI_SETREADONLY, TRUE, NULL);
-
-            const int newVLine = (int)::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_GETFIRSTVISIBLELINE, 0, 0);
-            ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_LINESCROLL, 0, orgVLine - newVLine);
+            const int newVLine = (int)::SendMessageW(ctx.active_scintilla_hwnd, SCI_GETFIRSTVISIBLELINE, 0, 0);
+            ::SendMessageW(ctx.active_scintilla_hwnd, SCI_LINESCROLL, 0, orgVLine - newVLine);
         }
-        ::SendMessageW(s_render_ctx->active_scintilla_hwnd, WM_SETREDRAW, TRUE, 0);
-        ::InvalidateRect(s_render_ctx->active_scintilla_hwnd, NULL, FALSE);
+        if (ctx.render_mode == RenderMode::AsciiColor) {
+            _styleCells(frame);
+        }
+        return t_converted;
     }
 
+    // One style per cell via a single `SCI_SETSTYLINGEX`; draw cost scales with the number of style runs.
+    static void _styleCells(const DoomFrame& frame)
+    {
+        auto& ctx = *s_render_ctx;
+        if (ctx.styles_dark != ctx.dark_background) {
+            ctx.ApplyColorStyles();
+        }
+
+        ctx.style_bytes.assign(ctx.text_frame_buffer.size(), 0);   // '\n' keeps style 0
+        if (ctx.color_scheme == ColorScheme::Surface) {
+            ascii_raster::CellSurfaceKinds(ascii_raster::GBufferView{ frame.surface, frame.light }, ctx.cols, ctx.rows, ctx.cell_kinds);
+            for (int y = 0; y < ctx.rows; ++y) {
+                for (int x = 0; x < ctx.cols; ++x) {
+                    const int kind = std::min<int>(ctx.cell_kinds[static_cast<size_t>(y) * ctx.cols + x], DG_SURFACE_WEAPON);
+                    ctx.style_bytes[static_cast<size_t>(y) * ctx.stride + x] = static_cast<char>(kSurfaceStyleBase + kind);
+                }
+            }
+        }
+        else {
+            ctx.cell_pixels.resize(static_cast<size_t>(ctx.cols) * ctx.rows);
+            ascii_raster::ResizeArea(
+                reinterpret_cast<const uint8_t*>(frame.screen), static_cast<int>(frame.screen_width), static_cast<int>(frame.screen_height), 4,
+                ctx.cols, ctx.rows, reinterpret_cast<uint8_t*>(ctx.cell_pixels.data()));
+            for (int y = 0; y < ctx.rows; ++y) {
+                for (int x = 0; x < ctx.cols; ++x) {
+                    const int bucket = ascii_raster::HueBucket(ctx.cell_pixels[static_cast<size_t>(y) * ctx.cols + x]);
+                    ctx.style_bytes[static_cast<size_t>(y) * ctx.stride + x] = static_cast<char>(kPictureStyleBase + bucket);
+                }
+            }
+        }
+
+        for (int y = 0; y < ctx.rows; ++y) {
+            const char* row = &ctx.style_bytes[static_cast<size_t>(y) * ctx.stride];
+            for (int x = 0; x < ctx.cols; ++x) {
+                if (x == 0 || row[x] != row[x - 1]) { ctx.stats.runs++; }
+            }
+        }
+        ctx.Sci(SCI_STARTSTYLING, 0, 0);
+        ctx.Sci(SCI_SETSTYLINGEX, ctx.style_bytes.size(), reinterpret_cast<sptr_t>(ctx.style_bytes.data()));
+        ctx.stats.sci_calls += 2;
+    }
+
+    // Colour modes: one colour per cell, painted with value-coloured box indicators.
+    static double _drawColorCells(const DoomFrame& frame)
+    {
+        auto& ctx = *s_render_ctx;
+        const size_t cell_count = static_cast<size_t>(ctx.cols) * ctx.rows;
+
+        // Average picture colour of every cell (BGRA, 4 interleaved channels).
+        ctx.cell_pixels.resize(cell_count);
+        ascii_raster::ResizeArea(
+            reinterpret_cast<const uint8_t*>(frame.screen), static_cast<int>(frame.screen_width), static_cast<int>(frame.screen_height), 4,
+            ctx.cols, ctx.rows, reinterpret_cast<uint8_t*>(ctx.cell_pixels.data()));
+
+        ctx.cell_values.resize(cell_count);
+        if (ctx.render_mode == RenderMode::SurfaceDebug) {
+            const ascii_raster::GBufferView gb{ frame.surface, frame.light };
+            for (int y = 0; y < ctx.rows; ++y) {
+                int y0 = 0, y1 = 0;
+                ascii_raster::CellSpan(y, ctx.rows, gb.height, y0, y1);
+                for (int x = 0; x < ctx.cols; ++x) {
+                    int x0 = 0, x1 = 0;
+                    ascii_raster::CellSpan(x, ctx.cols, gb.width, x0, x1);
+                    const size_t i = static_cast<size_t>(y) * ctx.cols + x;
+                    const uint16_t id = ascii_raster::MajoritySurface(gb, x0, x1, y0, y1);
+                    ctx.cell_values[i] = (DG_SURFACE_KIND(id) == DG_SURFACE_NONE)
+                        ? QuantizeToIndicatorValue(ctx.cell_pixels[i])          // 2D parts keep their picture
+                        : (SC_INDICVALUEBIT | ascii_raster::SurfaceDebugColor(id));
+                }
+            }
+        }
+        else {
+            for (size_t i = 0; i < cell_count; ++i) {
+                ctx.cell_values[i] = QuantizeToIndicatorValue(ctx.cell_pixels[i]);
+            }
+        }
+        const double t_converted = QpcNowMs();
+
+        // Each fill would raise `SCN_MODIFIED` to Notepad++, so mask indicator changes out while filling.
+        const sptr_t org_event_mask = ctx.Sci(SCI_GETMODEVENTMASK);
+        ctx.Sci(SCI_SETMODEVENTMASK, org_event_mask & ~static_cast<sptr_t>(SC_MOD_CHANGEINDICATOR));
+        ctx.Sci(SCI_SETINDICATORCURRENT, s_block_indicator);
+
+        // Merge equal colours into runs and only fill the runs that differ from the previous frame.
+        uint32_t current_value = 0;
+        for (int y = 0; y < ctx.rows; ++y) {
+            const uint32_t* values = &ctx.cell_values[static_cast<size_t>(y) * ctx.cols];
+            uint32_t* prev = &ctx.prev_cell_values[static_cast<size_t>(y) * ctx.cols];
+            const sptr_t row_pos = static_cast<sptr_t>(y) * ctx.stride;
+
+            int run_begin = 0;
+            for (int x = 1; x <= ctx.cols; ++x) {
+                const uint32_t run_value = values[run_begin];
+                if (x < ctx.cols && values[x] == run_value) { continue; }
+
+                ctx.stats.runs++;
+                bool changed = false;
+                for (int i = run_begin; i < x; ++i) {
+                    if (prev[i] != run_value) { prev[i] = run_value; changed = true; }
+                }
+                if (changed) {
+                    if (run_value != current_value) {
+                        ctx.Sci(SCI_SETINDICATORVALUE, run_value);
+                        current_value = run_value;
+                        ctx.stats.sci_calls++;
+                    }
+                    ctx.Sci(SCI_INDICATORFILLRANGE, row_pos + run_begin, x - run_begin);
+                    ctx.stats.sci_calls++;
+                }
+                run_begin = x;
+            }
+        }
+
+        ctx.Sci(SCI_SETMODEVENTMASK, org_event_mask);
+        return t_converted;
+    }
+
+    static void _accumulateStats(
+        const double t_begin,
+        const double t_converted,
+        const double t_sci,
+        const double t_end)
+    {
+        auto& ctx = *s_render_ctx;
+        auto& st = ctx.stats;
+        if (ctx.last_frame_ms > 0) {
+            st.interval_ms += t_begin - ctx.last_frame_ms;
+            st.intervals++;
+        }
+        ctx.last_frame_ms = t_begin;
+        st.convert_ms += t_converted - t_begin;
+        st.sci_ms += t_sci - t_converted;
+        st.paint_ms += t_end - t_sci;
+        if (++st.frames < kStatsLogInterval) { return; }
+
+        std::string label = RenderModeName(ctx.render_mode);
+        if (ctx.render_mode == RenderMode::AsciiColor) {
+            label += " / ";
+            label += ColorSchemeName(ctx.color_scheme);
+        }
+
+        const double n = static_cast<double>(st.frames);
+        LOG_DEBUG("[%s] %dx%d | %.1f fps | convert %.2f ms | scintilla %.2f ms (calls %lld, runs %lld) | paint %.2f ms"
+            , label.c_str()
+            , ctx.cols, ctx.rows
+            , (st.intervals > 0) ? 1000.0 * st.intervals / st.interval_ms : 0.0
+            , st.convert_ms / n
+            , st.sci_ms / n
+            , static_cast<long long>(st.sci_calls / st.frames)
+            , static_cast<long long>(st.runs / st.frames)
+            , st.paint_ms / n
+        );
+        st = {};
+    }
+
+public:
     int OnGetKey(
         int* pressed,
         uint8_t* doomKey) override
@@ -307,8 +734,39 @@ static LRESULT CALLBACK _KeyHookProc(
             {
                 switch (vkCode) {
                 case VK_F1: {
+                    // F1 cycles the main modes; leaving the debug view continues from the mode it was opened from
                     if (isKeyReleased) {
-
+                        const RenderMode base = (s_render_ctx->render_mode == RenderMode::SurfaceDebug)
+                            ? s_render_ctx->mode_before_debug : s_render_ctx->render_mode;
+                        s_render_ctx->SwitchRenderMode(
+                            (base == RenderMode::Ascii) ? RenderMode::AsciiColor :
+                            (base == RenderMode::AsciiColor) ? RenderMode::ColorBlock :
+                            RenderMode::Ascii);
+                    }
+                    bHandled = true;
+                    break;
+                }
+                case VK_F2: {
+                    // F2 switches the ASCII colour source
+                    if (isKeyReleased) {
+                        auto& scheme = s_render_ctx->color_scheme;
+                        scheme = (scheme == ColorScheme::Surface) ? ColorScheme::Picture : ColorScheme::Surface;
+                        s_render_ctx->stats = {};
+                        LOG_DEBUG("----- COLOR SCHEME: %s", ColorSchemeName(scheme));
+                    }
+                    bHandled = true;
+                    break;
+                }
+                case VK_F3: {
+                    // F3 toggles the surface debug view
+                    if (isKeyReleased) {
+                        if (s_render_ctx->render_mode == RenderMode::SurfaceDebug) {
+                            s_render_ctx->SwitchRenderMode(s_render_ctx->mode_before_debug);
+                        }
+                        else {
+                            s_render_ctx->mode_before_debug = s_render_ctx->render_mode;
+                            s_render_ctx->SwitchRenderMode(RenderMode::SurfaceDebug);
+                        }
                     }
                     bHandled = true;
                     break;
@@ -414,8 +872,16 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
             if (bOldState != bNewState) {
                 LOG_DEBUG("----- %s DOOM!!", (bNewState) ? "RESUME" : "PAUSE");
                 s_render_ctx->flag_update_frame = bNewState;
-                if (bNewState) {
-                   //...
+                if (IsBlockMode(s_render_ctx->render_mode)) {
+                    if (bNewState) {
+                        s_render_ctx->ApplyBlockViewSettings();
+                    }
+                    else {
+                        s_render_ctx->RestoreViewSettings();
+                    }
+                }
+                else if (bNewState && s_render_ctx->render_mode == RenderMode::AsciiColor) {
+                    s_render_ctx->ApplyColorStyles();
                 }
             }
         }
@@ -526,7 +992,20 @@ void PluginImpl::COMMAND_StartDOOM()
     ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_SETUNDOCOLLECTION, FALSE, 0);
     ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_EMPTYUNDOBUFFER, 0, 0);
 
-    ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_APPENDTEXT, (WPARAM)s_render_ctx->text_frame_buffer.size(), (LPARAM)s_render_ctx->text_frame_buffer.data());
+    s_render_ctx->sci_fn = reinterpret_cast<SciFnDirect>(::SendMessageW(currScintillaHwnd, SCI_GETDIRECTFUNCTION, 0, 0));
+    s_render_ctx->sci_ptr = static_cast<sptr_t>(::SendMessageW(currScintillaHwnd, SCI_GETDIRECTPOINTER, 0, 0));
+
+    if (s_block_indicator < 0) {
+        int id_begin = 0;
+        const BOOL allocated = static_cast<BOOL>(::SendMessageW(nppData._nppHandle, NPPM_ALLOCATEINDICATOR, 1, reinterpret_cast<LPARAM>(&id_begin)));
+        s_block_indicator = (allocated && id_begin > 0) ? id_begin : kFallbackIndicator;
+        LOG_DEBUG("block indicator = %d (allocated %d)", s_block_indicator, allocated);
+    }
+
+    s_render_ctx->EnsureGrid(); // fits the grid to the view and writes a blank frame
+    if (IsBlockMode(s_render_ctx->render_mode)) {
+        s_render_ctx->ApplyBlockViewSettings();
+    }
 
     float widthRatio, heightRatio;
     scintilla_utils::GetFontAspectRatio(
@@ -581,6 +1060,7 @@ void PluginImpl::COMMAND_StopDOOM()
     auto& pluginInst = PluginImpl::instance();
     s_render_ctx->flag_update_frame = false;
     ::KillTimer(pluginInst.getNppData()._nppHandle, reinterpret_cast<UINT_PTR>(&pluginInst));
+    s_render_ctx->RestoreViewSettings();
     s_render_ctx.reset();
 }
 

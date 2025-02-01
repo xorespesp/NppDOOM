@@ -14,11 +14,14 @@ void DG_Init() {
 }
 
 void DG_DrawFrame() {
-    s_interface->OnDrawFrame(
-        DG_ScreenBuffer, 
-        static_cast<size_t>(DOOMGENERIC_RESX), 
-        static_cast<size_t>(DOOMGENERIC_RESY)
-    );
+    const DoomFrame frame{
+        DG_ScreenBuffer,
+        static_cast<size_t>(DOOMGENERIC_RESX),
+        static_cast<size_t>(DOOMGENERIC_RESY),
+        DG_SurfaceBuffer,
+        DG_LightBuffer,
+    };
+    s_interface->OnDrawFrame(frame);
 }
 
 int DG_GetKey(int* pressed, uint8_t* key) {
