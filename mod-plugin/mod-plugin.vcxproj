@@ -175,9 +175,6 @@
     <ClCompile Include="src\plugin_dllmain.cc" />
     <ClCompile Include="src\plugin_impl.cc" />
   </ItemGroup>
-  <ItemGroup>
-    <None Include=".gitignore" />
-  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

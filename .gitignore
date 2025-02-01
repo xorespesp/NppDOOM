@@ -365,3 +365,10 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+.*
+!.gitignore
+!.gitattributes
+!.gitkeep
+!.gitmodules
+!.github/
