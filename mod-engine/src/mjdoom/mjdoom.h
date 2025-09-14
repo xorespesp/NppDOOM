@@ -1,0 +1,125 @@
+//
+// MJDOOM public API
+// a headless Doom engine that hands every rendered frame to a host. Hosts link it in, or load MJDOOM.dll and resolve the `MJ_*` exports below.
+//
+// NOTE: One engine per process; Doom keeps its state in globals, so starting again needs a fresh module. (reload the DLL, or a new process when linked in)
+//       thread-unsafe: call every `MJ_*` function from the same thread.
+//
+#ifndef MJDOOM_H
+#define MJDOOM_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MJ_API_VERSION 1
+
+#define MJ_FRAME_WIDTH  320
+#define MJ_FRAME_HEIGHT 200
+
+// G-buffer surface id = `kind << MJ_SURFACE_KIND_SHIFT | index`.
+#define MJ_SURFACE_KIND_SHIFT 13
+#define MJ_SURFACE_INDEX_MASK 0x1FFF
+#define MJ_SURFACE_KIND(id)   ((unsigned)(id) >> MJ_SURFACE_KIND_SHIFT)
+
+enum
+{
+    MJ_SURFACE_NONE    = 0,     // not drawn by the 3D view, or drawn over by 2D code (HUD, menus, wipes)
+    MJ_SURFACE_WALL    = 1,     // index: linedef
+    MJ_SURFACE_FLOOR   = 2,     // index: plane height, so only height steps separate floors
+    MJ_SURFACE_CEILING = 3,     // index: plane height
+    MJ_SURFACE_SKY     = 4,
+    MJ_SURFACE_THING   = 5,     // index: vissprite of this frame (not stable across frames)
+    MJ_SURFACE_WEAPON  = 6,
+};
+
+// Light level = index of the colormap a pixel was shaded with: 0 brightest .. 31 darkest, 32 invulnerability.
+#define MJ_LIGHT_LEVELS 32
+
+typedef struct mj_frame
+{
+    int width, height;              // `MJ_FRAME_WIDTH` x `MJ_FRAME_HEIGHT`
+    const uint8_t*  indices;        // the 8-bit frame: palette index per pixel
+    const uint32_t* palette;        // 256 colours, 0x00RRGGBB, gamma and damage/pickup tint applied
+    const uint32_t* rgb;            // the frame with the palette applied, 0x00RRGGBB per pixel
+    const uint16_t* surface;        // G-buffer surface id per pixel, `NULL` unless enabled
+    const uint8_t*  light;          // G-buffer light level per pixel, `NULL` unless enabled
+} mj_frame_t;
+
+typedef struct mj_host
+{
+    void* user;
+
+    // Required. Called once per rendered frame; the buffers are only valid during the call.
+    void (*present)(void* user, const mj_frame_t* frame);
+
+    // The engine stopped for good. (quit from the menu: code 0, fatal error: code -1 and a message valid during the call)
+    // `MJ_Tick` returns 0 from then on; starting again needs a fresh module.
+    void (*on_exit)(void* user, int code, const char* message);
+
+    // Optional, `NULL` uses the system clock / `Sleep`.
+    uint32_t (*ticks_ms)(void* user);
+    void (*sleep_ms)(void* user, uint32_t ms);
+
+    // Optional.
+    void (*set_title)(void* user, const char* title);
+} mj_host_t;
+
+typedef struct mj_options
+{
+    const char* iwad_path;          // required
+    const char* config_dir;         // config and savegames; `NULL` uses %APPDATA%\mjdoom
+    int enable_gbuffer;             // record `surface` / `light`; costs a little per drawn pixel
+    int argc;                       // extra Doom command line, e.g. "-warp" "1" "1"
+    const char* const* argv;
+} mj_options_t;
+
+// Key codes for `MJ_PostKey`. Printable keys use their lowercase ASCII code.
+// Default bindings: fire = `MJ_KEY_RCTRL`, use = ' ', strafe = ',' / '.', run = `MJ_KEY_RSHIFT`.
+#define MJ_KEY_RIGHTARROW 0xae
+#define MJ_KEY_LEFTARROW  0xac
+#define MJ_KEY_UPARROW    0xad
+#define MJ_KEY_DOWNARROW  0xaf
+#define MJ_KEY_ESCAPE     27
+#define MJ_KEY_ENTER      13
+#define MJ_KEY_TAB        9
+#define MJ_KEY_BACKSPACE  0x7f
+#define MJ_KEY_PAUSE      0xff
+#define MJ_KEY_RSHIFT     (0x80 + 0x36)
+#define MJ_KEY_RCTRL      (0x80 + 0x1d)
+#define MJ_KEY_RALT       (0x80 + 0x38)
+#define MJ_KEY_F1         (0x80 + 0x3b)     // F1..F10 are consecutive
+#define MJ_KEY_F11        (0x80 + 0x57)
+#define MJ_KEY_F12        (0x80 + 0x58)
+
+#if defined(MJDOOM_BUILD)
+#define MJ_EXPORT __declspec(dllexport)
+#else
+#define MJ_EXPORT
+#endif
+
+MJ_EXPORT int MJ_GetApiVersion(void);
+
+// Loads the IWAD and sets up the game; frames come from `MJ_Tick`. Returns 0 on failure. (startup errors also go to `on_exit`)
+// `host` and `opts` are copied; strings must stay valid until this returns.
+MJ_EXPORT int MJ_Create(const mj_host_t* host, const mj_options_t* opts);
+
+// Sleeps (`sleep_ms`) until a game tic is due, runs the due tics and presents a frame. Returns 0 once the engine has stopped.
+MJ_EXPORT int MJ_Tick(void);
+
+// Queues a key press or release for the next tic; dropped if the queue is full.
+MJ_EXPORT void MJ_PostKey(int pressed, int key);
+
+// For hosts that load the DLL at run time.
+typedef int  (*mj_get_api_version_fn)(void);
+typedef int  (*mj_create_fn)(const mj_host_t* host, const mj_options_t* opts);
+typedef int  (*mj_tick_fn)(void);
+typedef void (*mj_post_key_fn)(int pressed, int key);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // MJDOOM_H

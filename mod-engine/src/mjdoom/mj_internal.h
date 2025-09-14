@@ -1,0 +1,58 @@
+//
+// MJDOOM internals shared by the MJ platform layer and the MJDOOM patches in the Doom sources.
+//
+#ifndef MJ_INTERNAL_H
+#define MJ_INTERNAL_H
+
+#include <stdint.h>
+
+#include "doomtype.h"
+#include "mjdoom.h"
+
+// Host callbacks and options of the running engine; `config_dir` is an owned copy.
+extern mj_host_t MJ_Host;
+extern mj_options_t MJ_Options;
+
+// Stops the engine for good: reports to the host, then unwinds to `MJ_Create` / `MJ_Tick`.
+#if defined(_MSC_VER)
+__declspec(noreturn)
+#endif
+void MJ_Exit(int code, const char *message);
+
+uint32_t MJ_HostTicksMs(void);
+void MJ_HostSleepMs(uint32_t ms);
+
+// Next queued key event from `MJ_PostKey`; false when the queue is empty.
+boolean MJ_PopKey(int *pressed, int *key);
+
+// Folder for config and savegames, with a trailing separator, created if missing. Caller frees.
+char *MJ_GetPrefPath(void);
+
+//
+// G-buffer (mj_gbuffer.c)
+//
+
+extern uint16_t MJ_SurfaceBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
+extern uint8_t  MJ_LightBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
+
+// Surface the next column/span call draws; the renderer sets it right before drawing.
+extern uint16_t MJ_CurrentSurface;
+
+#define MJ_SURFACE_ID(kind, index) \
+    ((uint16_t)(((unsigned)(kind) << MJ_SURFACE_KIND_SHIFT) | ((unsigned)(index) & MJ_SURFACE_INDEX_MASK)))
+
+// Drop-in replacements for the column/span drawers: draw, then record the drawn pixels.
+void MJ_DrawColumn(void);
+void MJ_DrawColumnLow(void);
+void MJ_DrawFuzzColumn(void);
+void MJ_DrawFuzzColumnLow(void);
+void MJ_DrawTranslatedColumn(void);
+void MJ_DrawTranslatedColumnLow(void);
+void MJ_DrawSpan(void);
+void MJ_DrawSpanLow(void);
+
+// Marks pixels that 2D code drew over after the 3D view as `MJ_SURFACE_NONE`.
+void MJ_GBufferResolve(const pixel_t *video);
+void MJ_GBufferClear(void);
+
+#endif // MJ_INTERNAL_H

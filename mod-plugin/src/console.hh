@@ -58,7 +58,7 @@ namespace Console
 		std::wcerr.clear();
 		std::wcin.clear();
 
-		//associate m_pCrtFile with `stdout`
+		//associate `m_pCrtFile` with `stdout`
 		if (::_dup2(::_fileno(fpCrtOut), ::_fileno(stdout)) != 0) {
 			return false;
 		}

@@ -7,10 +7,10 @@
 #include <string_view>
 #include <vector>
 
-#include "../../mod-engine/src/doom/dg_gbuffer.h"
+#include "../../mod-engine/src/mjdoom/mjdoom.h"
 
 // Frame -> text conversion for the ASCII modes, driven by the engine G-buffer.
-// Plain C++: box filtering and lookups on buffers of at most 640x400 need no image library.
+// Plain C++: box filtering and lookups on a 320x200 frame need no image library.
 namespace ascii_raster
 {
     struct GrayImage final
@@ -31,12 +31,12 @@ namespace ascii_raster
         char* Row(const int y) const noexcept { return text + static_cast<size_t>(y) * stride; }
     };
 
-    // The engine G-buffer, see dg_gbuffer.h.
+    // The engine G-buffer, see mjdoom.h.
     struct GBufferView final
     {
         const uint16_t* surface{ nullptr };
         const uint8_t* light{ nullptr };
-        int width{ DG_GBUFFER_RESX }, height{ DG_GBUFFER_RESY };
+        int width{ MJ_FRAME_WIDTH }, height{ MJ_FRAME_HEIGHT };
 
         uint16_t Surface(const int x, const int y) const noexcept { return surface[static_cast<size_t>(y) * width + x]; }
         uint8_t Light(const int x, const int y) const noexcept { return light[static_cast<size_t>(y) * width + x]; }
@@ -198,7 +198,7 @@ namespace ascii_raster
             if (counts[k] > counts[best]) { best = k; }
         }
         if (mean_light) { *mean_light = (n > 0) ? static_cast<float>(light_sums[best]) / counts[best] : 0.0f; }
-        return (n > 0) ? ids[best] : static_cast<uint16_t>(DG_SURFACE_NONE);
+        return (n > 0) ? ids[best] : static_cast<uint16_t>(MJ_SURFACE_NONE);
     }
 
     // Outline glyph for G-buffer cell [x0,x1) x [y0,y1), 0 if no two 3D surfaces meet.
@@ -219,14 +219,14 @@ namespace ascii_raster
         for (int y = y0; y < y1; ++y) {
             for (int x = x0; x < x1; ++x) {
                 const uint16_t id = gb.Surface(x, y);
-                if (DG_SURFACE_KIND(id) == DG_SURFACE_NONE) { continue; }
+                if (MJ_SURFACE_KIND(id) == MJ_SURFACE_NONE) { continue; }
                 if (x + 1 < gb.width) {
                     const uint16_t right = gb.Surface(x + 1, y);
-                    if (right != id && DG_SURFACE_KIND(right) != DG_SURFACE_NONE) { ++vertical; add(x + 1.0, y + 0.5); }
+                    if (right != id && MJ_SURFACE_KIND(right) != MJ_SURFACE_NONE) { ++vertical; add(x + 1.0, y + 0.5); }
                 }
                 if (y + 1 < gb.height) {
                     const uint16_t below = gb.Surface(x, y + 1);
-                    if (below != id && DG_SURFACE_KIND(below) != DG_SURFACE_NONE) { ++horizontal; add(x + 0.5, y + 1.0); }
+                    if (below != id && MJ_SURFACE_KIND(below) != MJ_SURFACE_NONE) { ++horizontal; add(x + 0.5, y + 1.0); }
                 }
             }
         }
@@ -264,8 +264,8 @@ namespace ascii_raster
 
                 float light = 0.0f;
                 const uint16_t id = MajoritySurface(gb, x0, x1, y0, y1, &light);
-                const unsigned kind = DG_SURFACE_KIND(id);
-                if (kind == DG_SURFACE_NONE) {
+                const unsigned kind = MJ_SURFACE_KIND(id);
+                if (kind == MJ_SURFACE_NONE) {
                     row[x] = RampGlyph(kOverlayRamp, image, opt.dark_background);
                     continue;
                 }
@@ -277,13 +277,13 @@ namespace ascii_raster
                 }
 
                 // Light level 0 is the brightest of the 32 colormaps.
-                const float lit = 1.0f - std::min(light, static_cast<float>(DG_LIGHT_LEVELS - 1)) / (DG_LIGHT_LEVELS - 1);
+                const float lit = 1.0f - std::min(light, static_cast<float>(MJ_LIGHT_LEVELS - 1)) / (MJ_LIGHT_LEVELS - 1);
                 const float shaded = lit * (1.0f - opt.texture_mix) + image * opt.texture_mix;
                 switch (kind) {
-                case DG_SURFACE_WALL:    row[x] = RampGlyph(kWallRamp, shaded, opt.dark_background); break;
-                case DG_SURFACE_FLOOR:   row[x] = RampGlyph(kFloorRamp, shaded, opt.dark_background); break;
-                case DG_SURFACE_CEILING: row[x] = RampGlyph(kCeilingRamp, shaded, opt.dark_background); break;
-                case DG_SURFACE_SKY:     row[x] = RampGlyph(kSkyRamp, image, opt.dark_background); break;
+                case MJ_SURFACE_WALL:    row[x] = RampGlyph(kWallRamp, shaded, opt.dark_background); break;
+                case MJ_SURFACE_FLOOR:   row[x] = RampGlyph(kFloorRamp, shaded, opt.dark_background); break;
+                case MJ_SURFACE_CEILING: row[x] = RampGlyph(kCeilingRamp, shaded, opt.dark_background); break;
+                case MJ_SURFACE_SKY:     row[x] = RampGlyph(kSkyRamp, image, opt.dark_background); break;
                 default:                 row[x] = RampGlyph(kThingRamp, image, opt.dark_background); break;  // things, weapon
                 }
             }
@@ -300,12 +300,12 @@ namespace ascii_raster
             for (int x = 0; x < cols; ++x) {
                 int x0 = 0, x1 = 0;
                 CellSpan(x, cols, gb.width, x0, x1);
-                out[static_cast<size_t>(y) * cols + x] = static_cast<uint8_t>(DG_SURFACE_KIND(MajoritySurface(gb, x0, x1, y0, y1)));
+                out[static_cast<size_t>(y) * cols + x] = static_cast<uint8_t>(MJ_SURFACE_KIND(MajoritySurface(gb, x0, x1, y0, y1)));
             }
         }
     }
 
-    // 0 = grey (too dark or washed out), 1..6 = red, yellow, green, cyan, blue, magenta (60 deg bands).
+    // 0 = grey (too dark or washed out), 1..6 = red, yellow, green, cyan, blue, magenta. (60 deg bands)
     inline int HueBucket(const uint32_t bgra)
     {
         const float b = (bgra & 0xFF) / 255.0f, g = ((bgra >> 8) & 0xFF) / 255.0f, r = ((bgra >> 16) & 0xFF) / 255.0f;

@@ -1,0 +1,175 @@
+//
+// MJDOOM entry points (mjdoom.h): engine lifetime, host callbacks, key queue.
+//
+#include <setjmp.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <windows.h>
+
+#include "doomtype.h"
+#include "m_argv.h"
+#include "m_misc.h"
+#include "mj_internal.h"
+
+void D_DoomMain(void);
+void D_RunFrame(void);
+
+mj_host_t MJ_Host;
+mj_options_t MJ_Options;
+
+typedef enum { MJ_STATE_IDLE, MJ_STATE_RUNNING, MJ_STATE_STOPPED } mj_state_t;
+static mj_state_t state = MJ_STATE_IDLE;
+
+// Target of `MJ_Exit`; armed on every entry from the host.
+static jmp_buf exit_jump;
+
+#define KEY_QUEUE_SIZE 64
+static struct { int pressed, key; } key_queue[KEY_QUEUE_SIZE];
+static unsigned int key_read, key_write;
+
+MJ_EXPORT int MJ_GetApiVersion(void)
+{
+    return MJ_API_VERSION;
+}
+
+// Path of the module MJDOOM is built into. (a DLL, or the host executable when linked in)
+// As `argv[0]` it anchors Doom's exe-relative lookups. (IWADs, autoload)
+static char *ModulePath(void)
+{
+    HMODULE module = NULL;
+    char path[MAX_PATH] = "mjdoom";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)&ModulePath, &module))
+    {
+        GetModuleFileNameA(module, path, sizeof(path));
+    }
+    return M_StringDuplicate(path);
+}
+
+MJ_EXPORT int MJ_Create(const mj_host_t *host, const mj_options_t *opts)
+{
+    if (state != MJ_STATE_IDLE || host == NULL || host->present == NULL || opts == NULL || opts->iwad_path == NULL)
+    {
+        return 0;
+    }
+
+    MJ_Host = *host;
+    state = MJ_STATE_RUNNING;
+    if (setjmp(exit_jump) != 0)
+    {
+        return 0;
+    }
+
+    MJ_Options = *opts;
+    MJ_Options.iwad_path = NULL;
+    MJ_Options.config_dir = opts->config_dir ? M_StringDuplicate(opts->config_dir) : NULL;
+    MJ_Options.argc = 0;
+    MJ_Options.argv = NULL;
+
+    // Doom reads `myargv` for the whole session (`M_CheckParm`), so it owns copies of every string.
+    myargc = 3 + ((opts->argv != NULL && opts->argc > 0) ? opts->argc : 0);
+    myargv = malloc(myargc * sizeof(char *));
+    myargv[0] = ModulePath();
+    myargv[1] = M_StringDuplicate("-iwad");
+    myargv[2] = M_StringDuplicate(opts->iwad_path);
+    for (int i = 3; i < myargc; ++i)
+    {
+        myargv[i] = M_StringDuplicate(opts->argv[i - 3]);
+    }
+
+    M_FindResponseFile();
+    M_SetExeDir();
+    D_DoomMain();   // returns before the frame loop, see `D_DoomLoop`
+    return 1;
+}
+
+MJ_EXPORT int MJ_Tick(void)
+{
+    if (state != MJ_STATE_RUNNING)
+    {
+        return 0;
+    }
+    if (setjmp(exit_jump) != 0)
+    {
+        return 0;
+    }
+
+    D_RunFrame();
+    return 1;
+}
+
+MJ_EXPORT void MJ_PostKey(int pressed, int key)
+{
+    const unsigned int next = (key_write + 1) % KEY_QUEUE_SIZE;
+    if (next == key_read)
+    {
+        return;     // full: drop rather than overwrite unread events
+    }
+    key_queue[key_write].pressed = pressed;
+    key_queue[key_write].key = key;
+    key_write = next;
+}
+
+boolean MJ_PopKey(int *pressed, int *key)
+{
+    if (key_read == key_write)
+    {
+        return false;
+    }
+    *pressed = key_queue[key_read].pressed;
+    *key = key_queue[key_read].key;
+    key_read = (key_read + 1) % KEY_QUEUE_SIZE;
+    return true;
+}
+
+void MJ_Exit(int code, const char *message)
+{
+    state = MJ_STATE_STOPPED;
+    if (MJ_Host.on_exit)
+    {
+        MJ_Host.on_exit(MJ_Host.user, code, message);
+    }
+    longjmp(exit_jump, 1);
+}
+
+uint32_t MJ_HostTicksMs(void)
+{
+    return MJ_Host.ticks_ms ? MJ_Host.ticks_ms(MJ_Host.user) : (uint32_t)GetTickCount64();
+}
+
+void MJ_HostSleepMs(uint32_t ms)
+{
+    if (MJ_Host.sleep_ms)
+    {
+        MJ_Host.sleep_ms(MJ_Host.user, ms);
+    }
+    else
+    {
+        Sleep(ms);
+    }
+}
+
+char *MJ_GetPrefPath(void)
+{
+    char *dir;
+
+    if (MJ_Options.config_dir != NULL && MJ_Options.config_dir[0] != '\0')
+    {
+        dir = M_StringDuplicate(MJ_Options.config_dir);
+    }
+    else
+    {
+        const char *appdata = getenv("APPDATA");
+        dir = M_StringJoin(appdata ? appdata : ".", DIR_SEPARATOR_S, "mjdoom", NULL);
+    }
+
+    if (!M_StringEndsWith(dir, DIR_SEPARATOR_S))
+    {
+        char *with_separator = M_StringJoin(dir, DIR_SEPARATOR_S, NULL);
+        free(dir);
+        dir = with_separator;
+    }
+    M_MakeDirectory(dir);
+    return dir;
+}

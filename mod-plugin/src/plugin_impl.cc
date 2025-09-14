@@ -16,7 +16,7 @@
 
 #include "console.hh"
 #include "scintilla_utils.hh"
-#include "../../mod-engine/src/engine_api_exports.hh"
+#include "../../mod-engine/src/mjdoom/mjdoom.h"
 #include "ascii_raster.hh"
 
 #define UM_STOPDOOM (WM_APP + 0x9000)
@@ -65,7 +65,7 @@ namespace
     }
 
     // ASCII colour mode styles. Plain text documents only use style 0, so these numbers are free.
-    constexpr int kSurfaceStyleBase{ 1 };       // + surface kind (`DG_SURFACE_NONE` .. `DG_SURFACE_WEAPON`)
+    constexpr int kSurfaceStyleBase{ 1 };       // + surface kind (`MJ_SURFACE_NONE` .. `MJ_SURFACE_WEAPON`)
     constexpr int kPictureStyleBase{ 10 };      // + hue bucket (0 grey, 1..6 hues, see `ascii_raster::HueBucket`)
 
     // Foreground colours for a dark background, 0 = the editor's own text colour.
@@ -125,7 +125,7 @@ namespace
             return level * 255 / (kColorLevels - 1);
         };
         const uint32_t b = bgra & 0xFF, g = (bgra >> 8) & 0xFF, r = (bgra >> 16) & 0xFF;
-        // Scintilla colours are 0xBBGGRR. `SC_INDICVALUEBIT` also keeps black from being 0 (= no indicator).
+        // Scintilla colours are 0xBBGGRR. `SC_INDICVALUEBIT` also keeps black from being 0. (0 = no indicator)
         return SC_INDICVALUEBIT | q(r) | (q(g) << 8) | (q(b) << 16);
     }
 
@@ -168,12 +168,11 @@ namespace
 
         std::filesystem::path plugin_image_path;
         std::filesystem::path resource_dir_path;
-        // Engine argv. Must outlive the engine DLL, so declared before `hDoomMod`.
-        std::array<std::string, 3> engine_args;
-        std::array<char*, 3> engine_argv{};
         std::shared_ptr<std::remove_pointer_t<HMODULE>> hDoomMod;
-        pfnCreateDoomEngine fnCreateDoomEngine{ nullptr };
-        pfnTickDoomEngine fnTickDoomEngine{ nullptr };
+        mj_create_fn fnCreate{ nullptr };
+        mj_tick_fn fnTick{ nullptr };
+        mj_post_key_fn fnPostKey{ nullptr };
+        std::string exit_message;                       // why the engine stopped, from `on_exit`
 
         RenderMode render_mode{ RenderMode::Ascii };
         RenderMode mode_before_debug{ RenderMode::Ascii };   // mode to return to when the surface debug view closes
@@ -356,10 +355,15 @@ namespace
             LOG_DEBUG("plugin_image_path = %s", plugin_image_path.string().c_str());
             LOG_DEBUG("resource_dir_path = %s", resource_dir_path.string().c_str());
 
-            hDoomMod = std::shared_ptr<std::remove_pointer_t<HMODULE>>(::LoadLibraryA((resource_dir_path / "NppDOOM-engine.dll").string().c_str()), ::FreeLibrary);
-            fnCreateDoomEngine = (pfnCreateDoomEngine)::GetProcAddress(hDoomMod.get(), "CreateDoomEngine");
-            fnTickDoomEngine = (pfnTickDoomEngine)::GetProcAddress(hDoomMod.get(), "TickDoomEngine");
-            LOG_DEBUG("hDoomMod = 0x%p", hDoomMod.get());
+            hDoomMod = std::shared_ptr<std::remove_pointer_t<HMODULE>>(::LoadLibraryA((resource_dir_path / "MJDOOM.dll").string().c_str()), ::FreeLibrary);
+            const auto getApiVersion = reinterpret_cast<mj_get_api_version_fn>(::GetProcAddress(hDoomMod.get(), "MJ_GetApiVersion"));
+            const int apiVersion = getApiVersion ? getApiVersion() : -1;
+            if (apiVersion == MJ_API_VERSION) {
+                fnCreate = reinterpret_cast<mj_create_fn>(::GetProcAddress(hDoomMod.get(), "MJ_Create"));
+                fnTick = reinterpret_cast<mj_tick_fn>(::GetProcAddress(hDoomMod.get(), "MJ_Tick"));
+                fnPostKey = reinterpret_cast<mj_post_key_fn>(::GetProcAddress(hDoomMod.get(), "MJ_PostKey"));
+            }
+            LOG_DEBUG("hDoomMod = 0x%p, MJDOOM API %d (expected %d)", hDoomMod.get(), apiVersion, MJ_API_VERSION);
         }
     };
 
@@ -368,23 +372,13 @@ namespace
 
 } // namespace
 
-class DoomEngine
-    : public IDoomEngine
+// MJDOOM host for Notepad++: every frame is rendered into the DOOM buffer, keys go to the engine.
+class DoomEngine final
 {
-private:
-    std::array<uint16_t, 16> _doom_key_q{};
-    uint32_t _doom_key_q_wr_index{}, _doom_key_q_rd_index{};
-
 public:
-    DoomEngine() = default;
-    virtual ~DoomEngine() = default;
-
-    void OnInit() override {
-        std::fill(_doom_key_q.begin(), _doom_key_q.end(), 0);
-    }
-
-    void OnDrawFrame(const DoomFrame& frame) override
+    static void Present(void* /*user*/, const mj_frame_t* frame_ptr)
     {
+        const mj_frame_t& frame = *frame_ptr;
         auto& ctx = *s_render_ctx;
         const double t_begin = QpcNowMs();
         ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, FALSE, 0);
@@ -399,13 +393,20 @@ public:
         _accumulateStats(t_begin, t_converted, t_sci, QpcNowMs());
     }
 
+    // Quit from the menu or a fatal error, called inside `MJ_Create` / `MJ_Tick`. (which then return 0)
+    static void OnExit(void* /*user*/, int code, const char* message)
+    {
+        s_render_ctx->exit_message = message ? message : "";
+        LOG_DEBUG("----- ENGINE EXIT (%d) %s", code, s_render_ctx->exit_message.c_str());
+    }
+
 private:
     // Returns the time point (ms) at which the frame conversion finished and Scintilla work begins.
-    static double _drawAscii(const DoomFrame& frame)
+    static double _drawAscii(const mj_frame_t& frame)
     {
         auto& ctx = *s_render_ctx;
 
-        ascii_raster::ToGray(frame.screen, static_cast<int>(frame.screen_width), static_cast<int>(frame.screen_height), ctx.gray_frame);
+        ascii_raster::ToGray(frame.rgb, frame.width, frame.height, ctx.gray_frame);
         const ascii_raster::TextGrid grid{ ctx.cols, ctx.rows, ctx.stride, ctx.text_frame_buffer.data() };
         ascii_raster::EngineOptions opt;
         opt.dark_background = ctx.dark_background;
@@ -417,7 +418,7 @@ private:
         {
             // https://scintillakr.sourceforge.net/ScintillaDoc.html#SCI_SETTARGETRANGE
             // https://scintillakr.sourceforge.net/ScintillaDoc.html#SCI_REPLACETARGETMINIMAL
-            // NOTE: Scintilla control has no Unicode mode, so we use (char *) here
+            // NOTE: Scintilla control has no Unicode mode, so we use `char *` here
 
             const int orgVLine = (int)::SendMessageW(ctx.active_scintilla_hwnd, SCI_GETFIRSTVISIBLELINE, 0, 0);
             ::SendMessageW(ctx.active_scintilla_hwnd, SCI_SETTARGETRANGE, 0/*startPos*/, (WPARAM)ctx.text_frame_buffer.size()/*endPos*/);
@@ -433,7 +434,7 @@ private:
     }
 
     // One style per cell via a single `SCI_SETSTYLINGEX`; draw cost scales with the number of style runs.
-    static void _styleCells(const DoomFrame& frame)
+    static void _styleCells(const mj_frame_t& frame)
     {
         auto& ctx = *s_render_ctx;
         if (ctx.styles_dark != ctx.dark_background) {
@@ -445,7 +446,7 @@ private:
             ascii_raster::CellSurfaceKinds(ascii_raster::GBufferView{ frame.surface, frame.light }, ctx.cols, ctx.rows, ctx.cell_kinds);
             for (int y = 0; y < ctx.rows; ++y) {
                 for (int x = 0; x < ctx.cols; ++x) {
-                    const int kind = std::min<int>(ctx.cell_kinds[static_cast<size_t>(y) * ctx.cols + x], DG_SURFACE_WEAPON);
+                    const int kind = std::min<int>(ctx.cell_kinds[static_cast<size_t>(y) * ctx.cols + x], MJ_SURFACE_WEAPON);
                     ctx.style_bytes[static_cast<size_t>(y) * ctx.stride + x] = static_cast<char>(kSurfaceStyleBase + kind);
                 }
             }
@@ -453,7 +454,7 @@ private:
         else {
             ctx.cell_pixels.resize(static_cast<size_t>(ctx.cols) * ctx.rows);
             ascii_raster::ResizeArea(
-                reinterpret_cast<const uint8_t*>(frame.screen), static_cast<int>(frame.screen_width), static_cast<int>(frame.screen_height), 4,
+                reinterpret_cast<const uint8_t*>(frame.rgb), frame.width, frame.height, 4,
                 ctx.cols, ctx.rows, reinterpret_cast<uint8_t*>(ctx.cell_pixels.data()));
             for (int y = 0; y < ctx.rows; ++y) {
                 for (int x = 0; x < ctx.cols; ++x) {
@@ -475,15 +476,15 @@ private:
     }
 
     // Colour modes: one colour per cell, painted with value-coloured box indicators.
-    static double _drawColorCells(const DoomFrame& frame)
+    static double _drawColorCells(const mj_frame_t& frame)
     {
         auto& ctx = *s_render_ctx;
         const size_t cell_count = static_cast<size_t>(ctx.cols) * ctx.rows;
 
-        // Average picture colour of every cell (BGRA, 4 interleaved channels).
+        // Average picture colour of every cell. (BGRA, 4 interleaved channels)
         ctx.cell_pixels.resize(cell_count);
         ascii_raster::ResizeArea(
-            reinterpret_cast<const uint8_t*>(frame.screen), static_cast<int>(frame.screen_width), static_cast<int>(frame.screen_height), 4,
+            reinterpret_cast<const uint8_t*>(frame.rgb), frame.width, frame.height, 4,
             ctx.cols, ctx.rows, reinterpret_cast<uint8_t*>(ctx.cell_pixels.data()));
 
         ctx.cell_values.resize(cell_count);
@@ -497,7 +498,7 @@ private:
                     ascii_raster::CellSpan(x, ctx.cols, gb.width, x0, x1);
                     const size_t i = static_cast<size_t>(y) * ctx.cols + x;
                     const uint16_t id = ascii_raster::MajoritySurface(gb, x0, x1, y0, y1);
-                    ctx.cell_values[i] = (DG_SURFACE_KIND(id) == DG_SURFACE_NONE)
+                    ctx.cell_values[i] = (MJ_SURFACE_KIND(id) == MJ_SURFACE_NONE)
                         ? QuantizeToIndicatorValue(ctx.cell_pixels[i])          // 2D parts keep their picture
                         : (SC_INDICVALUEBIT | ascii_raster::SurfaceDebugColor(id));
                 }
@@ -588,66 +589,23 @@ private:
     }
 
 public:
-    int OnGetKey(
-        int* pressed,
-        uint8_t* doomKey) override
-    {
-        if (_doom_key_q_rd_index == _doom_key_q_wr_index)
-        {
-            //key queue is empty
-            return 0;
-        }
-        else
-        {
-            const uint16_t keyData = _doom_key_q[_doom_key_q_rd_index];
-            _doom_key_q_rd_index++;
-            _doom_key_q_rd_index %= _doom_key_q.size();
-
-            *pressed = keyData >> 8;
-            *doomKey = keyData & 0xFF;
-            return 1;
-        }
-    }
-
-    void OnSetWinTitle(const char*) override {
-
-    }
-
-    void OnQuit(int exitCode) override {
-        LOG_DEBUG("OnQuit() ENTER");
-        //const auto& nppData = PluginImpl::instance().getNppData();
-        //::PostMessageW(nppData._nppHandle, UM_STOPDOOM, 0, 0);
-        LOG_DEBUG("OnQuit() LEAVE");
-    }
-
-    void SleepMs(uint32_t ms) override {
-        ::Sleep(ms);
-    }
-
-    uint32_t GetTickCountMs() override {
-        return ::GetTickCount();
-    }
-
-    bool processKeyEventForDoom(
+    // Forwards a Windows virtual key to the engine; false for keys DOOM doesn't use.
+    static bool processKeyEventForDoom(
         const DWORD vkCode,
         const bool isKeyPressed)
     {
-        uint8_t doomKeyCode{};
-        if (!_mapDoomKeyCode(vkCode, doomKeyCode)) {
+        int key{};
+        if (!s_render_ctx || !s_render_ctx->fnPostKey || !_mapDoomKeyCode(vkCode, key)) {
             return false;
         }
-
-        const uint16_t doomKeyData = (static_cast<uint16_t>(isKeyPressed) << 8) | doomKeyCode;
-        _doom_key_q[_doom_key_q_wr_index] = doomKeyData;
-        _doom_key_q_wr_index++;
-        _doom_key_q_wr_index %= _doom_key_q.size();
+        s_render_ctx->fnPostKey(isKeyPressed ? 1 : 0, key);
         return true;
     }
 
 private:
     static bool _mapDoomKeyCode(
         const DWORD vkCode,
-        uint8_t& doomKeyCode/* out */)
+        int& key/* out */)
     {
         /**
          * F           : Fire
@@ -658,6 +616,7 @@ private:
          * Shift       : Run
          * Escape      : Exit Menu
          * Enter       : Select Menu Item
+         * Other letters and digits pass through as typed. (cheats and savegame names, except the letters above)
          */
         const bool isAlphaOrNumber =
             ('A' <= vkCode && vkCode <= 'Z') ||
@@ -665,28 +624,29 @@ private:
 
         if (isAlphaOrNumber)
         {
+            // Mapped onto MJDOOM's default bindings: fire = right Ctrl, use = space, strafe = ',' / '.'
             switch (vkCode) {
-            case 'F':        doomKeyCode = KEY_FIRE; return true;
-            case 'E':        doomKeyCode = KEY_USE; return true;
-            case 'W':        doomKeyCode = KEY_UPARROW; return true;
-            case 'A':        doomKeyCode = KEY_STRAFE_L; return true;
-            case 'S':        doomKeyCode = KEY_DOWNARROW; return true;
-            case 'D':        doomKeyCode = KEY_STRAFE_R; return true;
+            case 'F':        key = MJ_KEY_RCTRL; return true;
+            case 'E':        key = ' '; return true;
+            case 'W':        key = MJ_KEY_UPARROW; return true;
+            case 'A':        key = ','; return true;
+            case 'S':        key = MJ_KEY_DOWNARROW; return true;
+            case 'D':        key = '.'; return true;
             default:
-                doomKeyCode = static_cast<uint8_t>(std::tolower(static_cast<uint8_t>(vkCode)));
+                key = std::tolower(static_cast<int>(vkCode));
                 return true;
             }
         }
         else
         {
             switch (vkCode) {
-            case VK_UP:      doomKeyCode = KEY_UPARROW; return true;
-            case VK_LEFT:    doomKeyCode = KEY_LEFTARROW; return true;
-            case VK_DOWN:    doomKeyCode = KEY_DOWNARROW; return true;
-            case VK_RIGHT:   doomKeyCode = KEY_RIGHTARROW; return true;
-            case VK_RETURN:  doomKeyCode = KEY_ENTER; return true;
-            case VK_ESCAPE:  doomKeyCode = KEY_ESCAPE; return true;
-            case VK_SHIFT:   doomKeyCode = KEY_RSHIFT; return true;
+            case VK_UP:      key = MJ_KEY_UPARROW; return true;
+            case VK_LEFT:    key = MJ_KEY_LEFTARROW; return true;
+            case VK_DOWN:    key = MJ_KEY_DOWNARROW; return true;
+            case VK_RIGHT:   key = MJ_KEY_RIGHTARROW; return true;
+            case VK_RETURN:  key = MJ_KEY_ENTER; return true;
+            case VK_ESCAPE:  key = MJ_KEY_ESCAPE; return true;
+            case VK_SHIFT:   key = MJ_KEY_RSHIFT; return true;
             default:         break;
             }
         }
@@ -696,11 +656,9 @@ private:
 
 }; // class
 
-static DoomEngine s_doom;
 
 
-
-// WH_KEYBOARD HookProc. (NOT WH_KEYBOARD_LL!!)
+// `WH_KEYBOARD` HookProc. (NOT `WH_KEYBOARD_LL`!!)
 // https://learn.microsoft.com/ko-kr/windows/win32/winmsg/keyboardproc
 static LRESULT CALLBACK _KeyHookProc(
     const int nCode,
@@ -726,7 +684,7 @@ static LRESULT CALLBACK _KeyHookProc(
         if (s_render_ctx &&
             s_render_ctx->flag_update_frame)
         {
-            if (s_doom.processKeyEventForDoom(vkCode, !isKeyReleased))
+            if (DoomEngine::processKeyEventForDoom(vkCode, !isKeyReleased))
             {
                 bHandled = true;
             }
@@ -952,7 +910,7 @@ void PluginImpl::COMMAND_StartDOOM()
     // https://community.notepad-plus-plus.org/topic/18375/nppm_internal_-commands/2?_=1711082070445&lang=ko
     // https://github.com/notepad-plus-plus/notepad-plus-plus/blob/c16f7bbc1e59e86b4d7650f63a10b8fe47fdaac0/PowerEditor/src/resource.h#L466
     //
-    // NPPM_INTERNAL_SETFILENAME - Used by netnote plugin
+    // `NPPM_INTERNAL_SETFILENAME` - Used by netnote plugin
     //
     //#define NPPM_INTERNAL_SETFILENAME (NPPMSG + 63)
     //wParam: BufferID to rename
@@ -960,7 +918,7 @@ void PluginImpl::COMMAND_StartDOOM()
     //Buffer must have been previously unnamed (eg "new 1" document types)
     ::SendMessageW(nppData._nppHandle, (NPPMSG + 63), (WPARAM)currScintillaBufferID, (LPARAM)L"DOOM");
 
-    // NPPM_GETCURRENTSCINTILLA - Retrieves the current Scintilla view
+    // `NPPM_GETCURRENTSCINTILLA` - Retrieves the current Scintilla view
     // https://npp-user-manual.org/docs/plugin-communication/#2028-nppm-getcurrentscintilla
     // 
     // wParam [in]
@@ -1021,18 +979,25 @@ void PluginImpl::COMMAND_StartDOOM()
     );
 
     {
-        // The engine keeps argv as `myargv` for its lifetime, so it must not live on this stack frame.
         auto& ctx = *s_render_ctx;
-        ctx.engine_args = {
-            ctx.plugin_image_path.string(),
-            "-iwad",
-            (ctx.resource_dir_path / "doom.wad").string()
-        };
-        for (size_t i = 0; i < ctx.engine_args.size(); ++i) {
-            ctx.engine_argv[i] = ctx.engine_args[i].data();
-        }
+        wchar_t npp_config_dir[MAX_PATH]{};
+        ::SendMessageW(nppData._nppHandle, NPPM_GETPLUGINSCONFIGDIR, MAX_PATH, reinterpret_cast<LPARAM>(npp_config_dir));
+        const std::string iwad_path = (ctx.resource_dir_path / "doom.wad").string();
+        const std::string config_dir = (std::filesystem::path(npp_config_dir) / "NppDOOM").string();
 
-        ctx.fnCreateDoomEngine(&s_doom, static_cast<int>(ctx.engine_argv.size()), ctx.engine_argv.data());
+        mj_host_t host{};
+        host.present = &DoomEngine::Present;
+        host.on_exit = &DoomEngine::OnExit;
+        mj_options_t options{};
+        options.iwad_path = iwad_path.c_str();
+        options.config_dir = config_dir.c_str();
+        options.enable_gbuffer = 1;
+
+        if (!ctx.fnCreate || !ctx.fnCreate(&host, &options)) {
+            LOG_DEBUG("MJ_Create failed: %s", ctx.exit_message.c_str());
+            PluginImpl::COMMAND_StopDOOM();
+            return;
+        }
     }
 
     s_render_ctx->flag_update_frame = true;
@@ -1046,8 +1011,9 @@ void PluginImpl::COMMAND_StartDOOM()
             static_cast<void>(pThis);
 
             //LOG_DEBUG("TIMERLOOP ENTER");
-            if (s_render_ctx && s_render_ctx->flag_update_frame) {
-                s_render_ctx->fnTickDoomEngine();
+            if (s_render_ctx && s_render_ctx->flag_update_frame && !s_render_ctx->fnTick()) {
+                // The engine stopped for good (see `DoomEngine::OnExit`); the next Run DOOM loads a fresh DLL.
+                PluginImpl::COMMAND_StopDOOM();
             }
             //LOG_DEBUG("TIMERLOOP LEAVE");
         });
