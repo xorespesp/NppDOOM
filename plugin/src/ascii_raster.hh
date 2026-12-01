@@ -215,15 +215,15 @@ namespace ascii_raster
     });
     static_assert(kLookGlyphs.size() == static_cast<size_t>(Look::Count));
 
-    // Colour per look on a dark background, 0xRRGGBB. 0 keeps the editor's text colour.
+    // Text colour per look in the ASCII colour mode, 0xRRGGBB for dark themes. (entities that matter in play and the exit; 0 = toned)
     constexpr auto kLookColors = std::to_array<uint32_t>({
-        0x000000,   // Overlay
-        0xC4B496,   // Wall: warm stone
-        0x967850,   // Floor: brown
-        0x6E8296,   // Ceiling: slate
-        0x78A0DC,   // Sky
-        0x969696,   // HeldWeapon: grey
-        0xBEA069,   // Usable: brass
+        0,          // Overlay
+        0,          // Wall
+        0,          // Floor
+        0,          // Ceiling
+        0,          // Sky
+        0,          // HeldWeapon
+        0,          // Usable
         0xF05ADC,   // Exit: magenta
         0xFF463C,   // Monster: red
         0xFF8C1E,   // Projectile: orange
@@ -236,10 +236,42 @@ namespace ascii_raster
         0xFF7878,   // KeyRed: lighter than monsters
         0xBE82FF,   // Powerup: violet
         0xD29646,   // Barrel: amber
-        0xA0968C,   // Obstacle: warm grey
-        0x826E64,   // Decoration: dim brown
+        0,          // Obstacle
+        0,          // Decoration
     });
     static_assert(kLookColors.size() == static_cast<size_t>(Look::Count));
+
+    // Text tone per look in the ASCII colour mode, from the editor background (0) to its text colour (1). (level and decoration; 0 = coloured)
+    constexpr auto kLookTones = std::to_array<float>({
+        1.0f,       // Overlay
+        0.75f,      // Wall
+        0.55f,      // Floor
+        0.35f,      // Ceiling
+        0.5f,       // Sky: outlines along the skyline
+        0.5f,       // HeldWeapon
+        1.0f,       // Usable: its glyph tells it apart
+        0,          // Exit
+        0,          // Monster
+        0,          // Projectile
+        0,          // Health
+        0,          // Armor
+        0,          // Weapon
+        0,          // Ammo
+        0,          // KeyBlue
+        0,          // KeyYellow
+        0,          // KeyRed
+        0,          // Powerup
+        0,          // Barrel
+        0.5f,       // Obstacle
+        0.4f,       // Decoration
+    });
+    static_assert(kLookTones.size() == static_cast<size_t>(Look::Count));
+    static_assert([] {
+        for (size_t i = 0; i < kLookColors.size(); ++i) {
+            if ((kLookColors[i] != 0) == (kLookTones[i] != 0.0f)) { return false; }
+        }
+        return true;
+    }(), "every look needs a colour or a tone, not both");
 
     // Glyph ramps of the other looks, from no ink to the most ink. No glyph is shared between looks, except in 2D parts.
     constexpr std::string_view kOverlayRamp{ " .`:_+*?%S#@" };
@@ -544,9 +576,7 @@ namespace ascii_raster
         }
     }
 
-    // Surface debug view colour of one cell as 0xBBGGRR, or `false` for 2D parts.
-    // Monsters are deep red and other sprites and action walls take their look colour. The rest of the level is coloured
-    // like a normal map (R, G, B = normal x right, y up, z toward the viewer). Outlines are darker.
+    // Surface debug view colour of one cell as 0xBBGGRR, or `false` for 2D parts. (sprites and action walls by look, the rest as a view-space normal map)
     inline bool DebugCellColor(const GBufferView& gb, const int x0, const int x1, const int y0, const int y1, uint32_t& bgr)
     {
         const CellInfo cell = ReadCell(gb, x0, x1, y0, y1);
@@ -563,11 +593,13 @@ namespace ascii_raster
             g = 0.5;
             b = 0.5 + 0.5 * std::cos(a);
         }
-        else {
-            const uint32_t rgb = kLookColors[static_cast<size_t>(cell.look)];
+        else if (const uint32_t rgb = kLookColors[static_cast<size_t>(cell.look)]; rgb != 0) {
             r = ((rgb >> 16) & 0xFF) / 255.0;
             g = ((rgb >> 8) & 0xFF) / 255.0;
             b = (rgb & 0xFF) / 255.0;
+        }
+        else {
+            r = g = b = 0.25 + 0.75 * kLookTones[static_cast<size_t>(cell.look)];
         }
         const double shade = BoundaryGlyph(gb, x0, x1, y0, y1) ? 0.6 : 1.0;
         const auto channel = [shade](const double c) { return static_cast<uint32_t>(std::clamp(c * shade * 255.0 + 0.5, 0.0, 255.0)); };

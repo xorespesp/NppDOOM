@@ -270,11 +270,21 @@ namespace
                 Sci(SCI_STYLESETFONT, style, reinterpret_cast<sptr_t>(font.data()));
                 Sci(SCI_STYLESETSIZEFRACTIONAL, style, size);
                 Sci(SCI_STYLESETBACK, style, back);
-                Sci(SCI_STYLESETFORE, style, fore ? static_cast<sptr_t>(AdaptToBackground(fore, dark_background)) : plain);
+                Sci(SCI_STYLESETFORE, style, static_cast<sptr_t>(fore));
+            };
+            const COLORREF back_rgb = static_cast<COLORREF>(back), plain_rgb = static_cast<COLORREF>(plain);
+            const auto blend = [&](const float tone) {
+                const auto mix = [tone](const BYTE from, const BYTE to) {
+                    return static_cast<BYTE>(static_cast<float>(from) + (static_cast<float>(to) - static_cast<float>(from)) * tone + 0.5f);
+                };
+                return RGB(mix(GetRValue(back_rgb), GetRValue(plain_rgb)), mix(GetGValue(back_rgb), GetGValue(plain_rgb)),
+                    mix(GetBValue(back_rgb), GetBValue(plain_rgb)));
             };
             for (size_t i = 0; i < ascii_raster::kLookColors.size(); ++i) {
                 const uint32_t rgb = ascii_raster::kLookColors[i];
-                define(kLookStyleBase + static_cast<int>(i), RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF));
+                define(kLookStyleBase + static_cast<int>(i), rgb
+                    ? AdaptToBackground(RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF), dark_background)
+                    : blend(ascii_raster::kLookTones[i]));
             }
             styles_dark = dark_background;
         }
