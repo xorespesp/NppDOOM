@@ -111,6 +111,7 @@ void I_FinishUpdate(void)
     frame.rgb = frame_rgb;
     frame.surface = gbuffer ? MJ_SurfaceBuffer : NULL;
     frame.light = gbuffer ? MJ_LightBuffer : NULL;
+    frame.facing = gbuffer ? MJ_FacingBuffer : NULL;
     MJ_Host.present(MJ_Host.user, &frame);
 
     if (gbuffer)

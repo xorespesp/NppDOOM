@@ -1,5 +1,5 @@
 //
-// MJDOOM G-buffer: which surface drew each pixel of the 3D view, and at which light level.
+// MJDOOM G-buffer: Records which surface drew each pixel of the 3D view, at which light level, and which way walls face.
 //
 #include <string.h>
 
@@ -12,8 +12,10 @@ _Static_assert(MJ_LIGHT_LEVELS == NUMCOLORMAPS, "light levels");
 
 uint16_t MJ_SurfaceBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
 uint8_t  MJ_LightBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
+uint8_t  MJ_FacingBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
 
 uint16_t MJ_CurrentSurface;
+static uint8_t current_facing;
 
 // Palette index the 3D renderer wrote; a different final pixel means 2D code drew over it.
 static pixel_t drawn_color[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
@@ -37,7 +39,7 @@ static uint8_t LightLevelOf(const lighttable_t *colormap)
     return (uint8_t)level;
 }
 
-static void RecordPixel(const pixel_t *pixel, uint8_t light)
+static void RecordPixel(const pixel_t *pixel, uint8_t light, uint8_t facing)
 {
     const ptrdiff_t index = pixel - I_VideoBuffer;
 
@@ -47,6 +49,7 @@ static void RecordPixel(const pixel_t *pixel, uint8_t light)
     }
     MJ_SurfaceBuffer[index] = MJ_CurrentSurface;
     MJ_LightBuffer[index] = light;
+    MJ_FacingBuffer[index] = facing;
     drawn_color[index] = *pixel;
 }
 
@@ -54,6 +57,7 @@ static void RecordPixel(const pixel_t *pixel, uint8_t light)
 static void RecordColumn(void)
 {
     const uint8_t light = LightLevelOf(dc_colormap);
+    const uint8_t facing = (MJ_SURFACE_KIND(MJ_CurrentSurface) == MJ_SURFACE_WALL) ? current_facing : 0;
     const int x_begin = dc_x << detailshift;
     const int x_end = (dc_x + 1) << detailshift;
 
@@ -61,7 +65,7 @@ static void RecordColumn(void)
     {
         for (int y = dc_yl; y <= dc_yh; ++y)
         {
-            RecordPixel(ylookup[y] + columnofs[x], light);
+            RecordPixel(ylookup[y] + columnofs[x], light, facing);
         }
     }
 }
@@ -74,8 +78,15 @@ static void RecordSpan(void)
 
     for (int x = ds_x1; x <= x_end; ++x)
     {
-        RecordPixel(ylookup[ds_y] + columnofs[x], light);
+        RecordPixel(ylookup[ds_y] + columnofs[x], light, 0);
     }
+}
+
+void MJ_SetWallSurface(int line, angle_t seg_angle)
+{
+    MJ_CurrentSurface = MJ_SURFACE_ID(MJ_SURFACE_WALL, line);
+    // Seg angle + 90 deg (`rw_normalangle`) points into the wall, so a wall seen head-on gives 0.
+    current_facing = (uint8_t)((seg_angle + ANG90 - viewangle) >> 24);
 }
 
 void MJ_DrawColumn(void)              { R_DrawColumn();              RecordColumn(); }
@@ -102,4 +113,5 @@ void MJ_GBufferClear(void)
 {
     memset(MJ_SurfaceBuffer, 0, sizeof(MJ_SurfaceBuffer));
     memset(MJ_LightBuffer, 0, sizeof(MJ_LightBuffer));
+    memset(MJ_FacingBuffer, 0, sizeof(MJ_FacingBuffer));
 }

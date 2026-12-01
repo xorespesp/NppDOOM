@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "doomtype.h"
+#include "tables.h"
 #include "mjdoom.h"
 
 // Host callbacks and options of the running engine; `config_dir` is an owned copy.
@@ -37,9 +38,13 @@ void MJ_LogFlush(void);
 
 extern uint16_t MJ_SurfaceBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
 extern uint8_t  MJ_LightBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
+extern uint8_t  MJ_FacingBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
 
 // Surface the next column/span call draws; the renderer sets it right before drawing.
 extern uint16_t MJ_CurrentSurface;
+
+// Sets `MJ_CurrentSurface` to the wall of linedef `line` and the facing its columns record.
+void MJ_SetWallSurface(int line, angle_t seg_angle);
 
 #define MJ_SURFACE_ID(kind, index) \
     ((uint16_t)(((unsigned)(kind) << MJ_SURFACE_KIND_SHIFT) | ((unsigned)(index) & MJ_SURFACE_INDEX_MASK)))

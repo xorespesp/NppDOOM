@@ -112,7 +112,7 @@ R_RenderMaskedSegRange
     // OPTIMIZE: get rid of LIGHTSEGSHIFT globally
     curline = ds->curline;
 #ifdef MJDOOM
-    MJ_CurrentSurface = MJ_SURFACE_ID(MJ_SURFACE_WALL, curline->linedef - lines);
+    MJ_SetWallSurface((int)(curline->linedef - lines), curline->angle);
 #endif
     frontsector = curline->frontsector;
     backsector = curline->backsector;
@@ -715,7 +715,7 @@ R_StoreWallRange
 	floorplane = R_CheckPlane (floorplane, rw_x, rw_stopx-1);
 
 #ifdef MJDOOM
-    MJ_CurrentSurface = MJ_SURFACE_ID(MJ_SURFACE_WALL, curline->linedef - lines);
+    MJ_SetWallSurface((int)(curline->linedef - lines), curline->angle);
 #endif
     R_RenderSegLoop ();
 

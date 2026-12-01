@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define MJ_API_VERSION 2
+#define MJ_API_VERSION 3
 
 #define MJ_FRAME_WIDTH  320
 #define MJ_FRAME_HEIGHT 200
@@ -31,9 +31,13 @@ enum
     MJ_SURFACE_FLOOR   = 2,     // index: plane height, so only height steps separate floors
     MJ_SURFACE_CEILING = 3,     // index: plane height
     MJ_SURFACE_SKY     = 4,
-    MJ_SURFACE_THING   = 5,     // index: vissprite of this frame (not stable across frames)
+    MJ_SURFACE_THING   = 5,     // non-monster sprites (items, decorations, corpses); index: vissprite of this frame (not stable across frames)
     MJ_SURFACE_WEAPON  = 6,
+    MJ_SURFACE_MONSTER = 7,     // sprites of living monsters and players; index: vissprite, as for `MJ_SURFACE_THING`
 };
+
+// Wall facing = direction of a wall's normal relative to the view, in 1/256 turns.
+// 0 points at the viewer, 64 to the right of the screen, 192 to the left. Other surfaces hold 0.
 
 // Light level = index of the colormap a pixel was shaded with: 0 brightest .. 31 darkest, 32 invulnerability.
 #define MJ_LIGHT_LEVELS 32
@@ -53,6 +57,7 @@ typedef struct mj_frame
     const uint32_t* rgb;            // the frame with the palette applied, 0x00RRGGBB per pixel
     const uint16_t* surface;        // G-buffer surface id per pixel, `NULL` unless enabled
     const uint8_t*  light;          // G-buffer light level per pixel, `NULL` unless enabled
+    const uint8_t*  facing;         // G-buffer wall facing per pixel, `NULL` unless enabled
 } mj_frame_t;
 
 typedef struct mj_host
@@ -81,7 +86,7 @@ typedef struct mj_options
 {
     const char* iwad_path;          // required
     const char* config_dir;         // config and savegames; `NULL` uses %APPDATA%\mjdoom
-    int enable_gbuffer;             // record `surface` / `light`; costs a little per drawn pixel
+    int enable_gbuffer;             // fill the G-buffer fields of `mj_frame_t`; costs a little per drawn pixel
     int argc;                       // extra Doom command line, e.g. "-warp" "1" "1"
     const char* const* argv;
 } mj_options_t;
