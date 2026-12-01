@@ -408,7 +408,7 @@ R_DrawVisSprite
     if (vis >= vissprites && vis < vissprites + MAXVISSPRITES)
 	MJ_CurrentSurface = MJ_SURFACE_ID(MJ_SURFACE_THING, vis - vissprites);
     else
-	MJ_CurrentSurface = MJ_SURFACE_ID(MJ_SURFACE_WEAPON, 0);
+	MJ_CurrentSurface = MJ_SURFACE_ID(MJ_SURFACE_WEAPON, viewplayer->readyweapon);
 #endif
     
     if (!dc_colormap)

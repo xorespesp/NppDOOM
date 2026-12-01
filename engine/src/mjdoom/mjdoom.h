@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define MJ_API_VERSION 4
+#define MJ_API_VERSION 5
 
 #define MJ_FRAME_WIDTH  320
 #define MJ_FRAME_HEIGHT 200
@@ -32,7 +32,7 @@ enum
     MJ_SURFACE_CEILING = 3,     // index: plane height
     MJ_SURFACE_SKY     = 4,
     MJ_SURFACE_THING   = 5,     // index: vissprite of this frame (not stable across frames), see `mj_frame_t::things`
-    MJ_SURFACE_WEAPON  = 6,
+    MJ_SURFACE_WEAPON  = 6,     // the weapon in hand; index: `weapontype_t` (`wp_*`)
 };
 
 // Wall facing = direction of a wall's normal relative to the view, in 1/256 turns.
