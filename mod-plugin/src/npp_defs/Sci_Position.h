@@ -1,7 +1,3 @@
-/**
- * Ported from: NppPluginTemplate v4.4
- */
-
 // Scintilla source code edit control
 /** @file Sci_Position.h
  ** Define the Sci_Position type used in Scintilla's external interfaces.
