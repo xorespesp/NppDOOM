@@ -28,6 +28,9 @@ boolean MJ_PopKey(int *pressed, int *key);
 // Folder for config and savegames, with a trailing separator, created if missing. Caller frees.
 char *MJ_GetPrefPath(void);
 
+// Sends the log line still waiting for its newline. (mj_log.c)
+void MJ_LogFlush(void);
+
 //
 // G-buffer (mj_gbuffer.c)
 //

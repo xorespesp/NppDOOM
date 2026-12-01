@@ -400,6 +400,15 @@ public:
         LOG_DEBUG("----- ENGINE EXIT (%d) %s", code, s_render_ctx->exit_message.c_str());
     }
 
+    static void OnLog(void* /*user*/, int level, const char* line)
+    {
+        if (level == MJ_LOG_ERROR) {
+            LOG_WARN("[MJDOOM] %s", line);
+        } else {
+            LOG_INFO("[MJDOOM] %s", line);
+        }
+    }
+
 private:
     // Returns the time point (ms) at which the frame conversion finished and Scintilla work begins.
     static double _drawAscii(const mj_frame_t& frame)
@@ -988,6 +997,7 @@ void PluginImpl::COMMAND_StartDOOM()
         mj_host_t host{};
         host.present = &DoomEngine::Present;
         host.on_exit = &DoomEngine::OnExit;
+        host.log = &DoomEngine::OnLog;
         mj_options_t options{};
         options.iwad_path = iwad_path.c_str();
         options.config_dir = config_dir.c_str();

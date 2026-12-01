@@ -19,6 +19,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\dllmain.c" />
     <ClCompile Include="src\mjdoom\aes_prng.c" />
     <ClCompile Include="src\mjdoom\am_map.c" />
     <ClCompile Include="src\mjdoom\d_event.c" />
@@ -66,6 +67,7 @@
     <ClCompile Include="src\mjdoom\memio.c" />
     <ClCompile Include="src\mjdoom\mj_api.c" />
     <ClCompile Include="src\mjdoom\mj_gbuffer.c" />
+    <ClCompile Include="src\mjdoom\mj_log.c" />
     <ClCompile Include="src\mjdoom\mj_sound.c" />
     <ClCompile Include="src\mjdoom\mj_stubs.c" />
     <ClCompile Include="src\mjdoom\mj_timer.c" />
@@ -179,6 +181,7 @@
     <ClInclude Include="src\mjdoom\m_random.h" />
     <ClInclude Include="src\mjdoom\memio.h" />
     <ClInclude Include="src\mjdoom\mj_internal.h" />
+    <ClInclude Include="src\mjdoom\mj_stdio.h" />
     <ClInclude Include="src\mjdoom\mjdoom.h" />
     <ClInclude Include="src\mjdoom\net_client.h" />
     <ClInclude Include="src\mjdoom\net_common.h" />
@@ -343,6 +346,7 @@
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
       <AssemblerOutput>All</AssemblerOutput>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <ForcedIncludeFiles>mj_stdio.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -365,6 +369,7 @@
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <AssemblerOutput>All</AssemblerOutput>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <ForcedIncludeFiles>mj_stdio.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>

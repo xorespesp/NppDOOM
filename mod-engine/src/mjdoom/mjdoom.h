@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define MJ_API_VERSION 1
+#define MJ_API_VERSION 2
 
 #define MJ_FRAME_WIDTH  320
 #define MJ_FRAME_HEIGHT 200
@@ -37,6 +37,13 @@ enum
 
 // Light level = index of the colormap a pixel was shaded with: 0 brightest .. 31 darkest, 32 invulnerability.
 #define MJ_LIGHT_LEVELS 32
+
+// Levels of `mj_host_t::log`.
+enum
+{
+    MJ_LOG_INFO  = 0,           // engine `stdout`
+    MJ_LOG_ERROR = 1,           // engine `stderr`: warnings, errors
+};
 
 typedef struct mj_frame
 {
@@ -65,6 +72,9 @@ typedef struct mj_host
 
     // Optional.
     void (*set_title)(void* user, const char* title);
+
+    // Optional, `NULL` keeps `stdout` / `stderr`. One console line without the newline, valid during the call.
+    void (*log)(void* user, int level, const char* line);
 } mj_host_t;
 
 typedef struct mj_options
@@ -100,6 +110,7 @@ typedef struct mj_options
 #define MJ_EXPORT
 #endif
 
+// Hosts call this first and stop unless it equals their `MJ_API_VERSION`. (struct layouts differ between versions)
 MJ_EXPORT int MJ_GetApiVersion(void);
 
 // Loads the IWAD and sets up the game; frames come from `MJ_Tick`. Returns 0 on failure. (startup errors also go to `on_exit`)

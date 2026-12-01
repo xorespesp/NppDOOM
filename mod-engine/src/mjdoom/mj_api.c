@@ -126,6 +126,7 @@ boolean MJ_PopKey(int *pressed, int *key)
 void MJ_Exit(int code, const char *message)
 {
     state = MJ_STATE_STOPPED;
+    MJ_LogFlush();
     if (MJ_Host.on_exit)
     {
         MJ_Host.on_exit(MJ_Host.user, code, message);
