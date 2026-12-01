@@ -907,16 +907,10 @@ void PluginImpl::COMMAND_StartDOOM()
     const uintptr_t currScintillaBufferID = ::SendMessageW(nppData._nppHandle, NPPM_GETCURRENTBUFFERID, 0, 0);
 
 
-    // https://community.notepad-plus-plus.org/topic/18375/nppm_internal_-commands/2?_=1711082070445&lang=ko
-    // https://github.com/notepad-plus-plus/notepad-plus-plus/blob/c16f7bbc1e59e86b4d7650f63a10b8fe47fdaac0/PowerEditor/src/resource.h#L466
-    //
-    // `NPPM_INTERNAL_SETFILENAME` - Used by netnote plugin
-    //
-    //#define NPPM_INTERNAL_SETFILENAME (NPPMSG + 63)
-    //wParam: BufferID to rename
-    //lParam: name to set (TCHAR*)
-    //Buffer must have been previously unnamed (eg "new 1" document types)
-    ::SendMessageW(nppData._nppHandle, (NPPMSG + 63), (WPARAM)currScintillaBufferID, (LPARAM)L"DOOM");
+    // Tab title. Only untitled buffers can be renamed this way. (Notepad++ 8.6.9 or later; older versions: internal `NPPMSG + 63`)
+    if (!::SendMessageW(nppData._nppHandle, NPPM_SETUNTITLEDNAME, (WPARAM)currScintillaBufferID, (LPARAM)L"NppDOOM")) {
+        LOG_DEBUG("NPPM_SETUNTITLEDNAME failed, tab keeps its default name");
+    }
 
     // `NPPM_GETCURRENTSCINTILLA` - Retrieves the current Scintilla view
     // https://npp-user-manual.org/docs/plugin-communication/#2028-nppm-getcurrentscintilla
