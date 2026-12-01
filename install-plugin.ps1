@@ -1,5 +1,6 @@
 param (
-    [string]$targetPluginBinPath
+    [ValidateSet("Release", "Debug")]
+    [string]$Configuration = "Release"
 )
 
 # Self-elevate the script if required
@@ -7,7 +8,7 @@ if (-Not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdent
 	Write-Output "Elevation required!"
 	if ([int](Get-CimInstance -Class Win32_OperatingSystem | Select-Object -ExpandProperty BuildNumber) -ge 6000) {
 		Write-Output "Start self elevation..."
-		$CommandLine = "-File `"" + $MyInvocation.MyCommand.Path + "`" " + "`"$targetPluginBinPath`""
+		$CommandLine = "-File `"" + $MyInvocation.MyCommand.Path + "`" -Configuration " + $Configuration
 		Start-Process -FilePath PowerShell.exe -ArgumentList $CommandLine -Verb Runas 
 	}
 	Exit
@@ -44,15 +45,21 @@ try
 {
 	Set-Location -LiteralPath $PSScriptRoot
 
+	# Notepad++ loads plugins\NppDOOM\NppDOOM.dll, which looks for the engine DLL and the IWAD next to itself.
 	$nppPluginDir = "C:\Program Files\Notepad++\plugins"
-	$copySrcFile = (Get-Item $targetPluginBinPath).FullName
-	$copyDstDir = Join-Path -Path $nppPluginDir -ChildPath (Get-Item $targetPluginBinPath).BaseName
-	
-	Write-Host "Plugin Binary : '$copySrcFile'"
+	$copyDstDir = Join-Path -Path $nppPluginDir -ChildPath "NppDOOM"
+	$copySrcFiles = @(
+		"bin\x64-$Configuration\NppDOOM.dll",
+		"bin\x64-$Configuration\MJDOOM.dll",
+		"resources\freedoom\freedoom1.wad"
+	) | ForEach-Object { (Get-Item -ErrorAction Stop -LiteralPath $_).FullName }
+
+	Write-Host "Plugin Files  :"
+	$copySrcFiles | ForEach-Object { Write-Host "  '$_'" }
 	Write-Host "Install Path  : '$copyDstDir'`n"
 
 	if (-not (Test-Path -PathType Container -Path $copyDstDir)) {
-		New-Item -ItemType Directory -Path $copyDstDir
+		New-Item -ItemType Directory -Path $copyDstDir | Out-Null
 	} else {
 		if (-not (consoleChoice("WARN: Plugin is already installed. proceed anyway?"))) {
 			throw
@@ -60,7 +67,7 @@ try
 	}
 
 	Write-Host "`nInstalling... " -NoNewLine
-	Copy-Item -ErrorAction Stop -Path $copySrcFile -Destination $copyDstDir -Force
+	Copy-Item -ErrorAction Stop -LiteralPath $copySrcFiles -Destination $copyDstDir -Force
 	Write-Host "Success!" -ForegroundColor DarkGreen
 	Start-Sleep -Seconds 1.0
 }

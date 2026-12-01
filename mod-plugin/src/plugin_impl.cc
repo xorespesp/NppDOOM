@@ -976,7 +976,13 @@ void PluginImpl::COMMAND_StartDOOM()
         auto& ctx = *s_render_ctx;
         wchar_t npp_config_dir[MAX_PATH]{};
         ::SendMessageW(nppData._nppHandle, NPPM_GETPLUGINSCONFIGDIR, MAX_PATH, reinterpret_cast<LPARAM>(npp_config_dir));
-        const std::string iwad_path = (ctx.resource_dir_path / "doom.wad").string();
+        // A user-supplied doom.wad wins over the bundled free IWAD. (the engine tells the game apart by file name, so keep the names)
+        std::filesystem::path iwad = ctx.resource_dir_path / "doom.wad";
+        if (std::error_code ec; !std::filesystem::exists(iwad, ec)) {
+            iwad = ctx.resource_dir_path / "freedoom1.wad";
+        }
+        LOG_DEBUG("IWAD = %s", iwad.string().c_str());
+        const std::string iwad_path = iwad.string();
         const std::string config_dir = (std::filesystem::path(npp_config_dir) / "NppDOOM").string();
 
         mj_host_t host{};
