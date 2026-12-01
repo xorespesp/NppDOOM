@@ -33,16 +33,9 @@ namespace
     enum class RenderMode
     {
         Ascii,          // the frame as text, glyphs picked from the engine G-buffer
-        AsciiColor,     // `Ascii` text with each glyph coloured through a Scintilla style
+        AsciiColor,     // `Ascii` text coloured per surface kind. (few style runs)
         ColorBlock,     // space cells filled with the picture colour
         SurfaceDebug,   // space cells filled with one colour per G-buffer surface
-    };
-
-    // Colour source of `RenderMode::AsciiColor`.
-    enum class ColorScheme
-    {
-        Surface,        // fixed colour per surface kind; colours change only at surface edges, so few style runs
-        Picture,        // hue of the picture under the cell; many more style runs, and DirectWrite pays per run
     };
 
     // Block modes paint cells with value-coloured box indicators. Unlike styles, these don't split Scintilla's
@@ -52,21 +45,15 @@ namespace
     const char* RenderModeName(const RenderMode mode)
     {
         switch (mode) {
-        case RenderMode::AsciiColor:   return "ASCII COLOR";
-        case RenderMode::ColorBlock:   return "COLOR BLOCK";
-        case RenderMode::SurfaceDebug: return "SURFACE DEBUG";
+        case RenderMode::AsciiColor:   return "ASCII color";
+        case RenderMode::ColorBlock:   return "Color block";
+        case RenderMode::SurfaceDebug: return "Surface debug";
         default:                       return "ASCII";
         }
     }
 
-    const char* ColorSchemeName(const ColorScheme scheme)
-    {
-        return (scheme == ColorScheme::Picture) ? "PICTURE" : "SURFACE";
-    }
-
     // ASCII colour mode styles. Plain text documents only use style 0, so these numbers are free.
     constexpr int kSurfaceStyleBase{ 1 };       // + surface kind (`MJ_SURFACE_NONE` .. `MJ_SURFACE_WEAPON`)
-    constexpr int kPictureStyleBase{ 10 };      // + hue bucket (0 grey, 1..6 hues, see `ascii_raster::HueBucket`)
 
     // Foreground colours for a dark background, 0 = the editor's own text colour.
     constexpr std::array<COLORREF, 7> kSurfaceColors{
@@ -78,17 +65,8 @@ namespace
         RGB(255,  90,  70),     // things: monsters, items, corpses
         RGB(240, 200,  90),     // weapon
     };
-    constexpr std::array<COLORREF, 7> kPictureColors{
-        0,                      // grey
-        RGB(240,  90,  80),     // red
-        RGB(230, 200,  90),     // yellow
-        RGB(120, 210, 110),     // green
-        RGB(100, 200, 210),     // cyan
-        RGB(120, 140, 240),     // blue
-        RGB(210, 110, 210),     // magenta
-    };
 
-    // The palettes above are made for dark themes; light ones get darker versions.
+    // The palette above is made for dark themes; light ones get a darker version.
     COLORREF AdaptToBackground(const COLORREF color, const bool dark_background)
     {
         if (dark_background) { return color; }
@@ -156,7 +134,6 @@ namespace
         ascii_raster::GrayImage gray_frame;             // luma of the current frame
         std::vector<uint32_t> cell_pixels;              // colour modes: average BGRA per cell
         std::vector<uint32_t> cell_values;              // colour modes: indicator value per cell
-        ColorScheme color_scheme{ ColorScheme::Surface };
         bool styles_dark{ false };                      // `dark_background` the colour styles were made for
         std::vector<char> style_bytes;                  // ASCII colour mode: style of every document byte
         std::vector<uint8_t> cell_kinds;                // ASCII colour mode: majority surface kind per cell
@@ -307,7 +284,6 @@ namespace
                 Sci(SCI_STYLESETFORE, style, fore ? static_cast<sptr_t>(AdaptToBackground(fore, dark_background)) : plain);
             };
             for (size_t i = 0; i < kSurfaceColors.size(); ++i) { define(kSurfaceStyleBase + static_cast<int>(i), kSurfaceColors[i]); }
-            for (size_t i = 0; i < kPictureColors.size(); ++i) { define(kPictureStyleBase + static_cast<int>(i), kPictureColors[i]); }
             styles_dark = dark_background;
         }
 
@@ -324,7 +300,6 @@ namespace
             if (mode == render_mode) { return; }
             const RenderMode old_mode = render_mode;
             render_mode = mode;
-            stats = {};
 
             if (old_mode == RenderMode::AsciiColor) {
                 ClearStyles();
@@ -345,7 +320,49 @@ namespace
             if (mode == RenderMode::AsciiColor) {
                 ApplyColorStyles();
             }
+            stats = {};
             LOG_DEBUG("----- RENDER MODE: %s", RenderModeName(mode));
+            ShowRenderMode();
+        }
+
+        // The debug view counts as the mode it was opened from.
+        void NextRenderMode()
+        {
+            const RenderMode base = (render_mode == RenderMode::SurfaceDebug) ? mode_before_debug : render_mode;
+            SwitchRenderMode(
+                (base == RenderMode::Ascii) ? RenderMode::AsciiColor :
+                (base == RenderMode::AsciiColor) ? RenderMode::ColorBlock :
+                RenderMode::Ascii);
+        }
+
+        void ToggleSurfaceDebug()
+        {
+            if (render_mode == RenderMode::SurfaceDebug) {
+                SwitchRenderMode(mode_before_debug);
+            }
+            else {
+                mode_before_debug = render_mode;
+                SwitchRenderMode(RenderMode::SurfaceDebug);
+            }
+        }
+
+        // Notepad++ overwrites this part on every buffer switch.
+        void ShowRenderMode() const
+        {
+            const std::wstring text = utils::string::c_wformat(L"%ls: %hs", PluginImpl::kPluginName.data(), RenderModeName(render_mode));
+            ::SendMessageW(PluginImpl::instance().getNppData()._nppHandle, NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(text.c_str()));
+        }
+
+        // Back to the language name, if the DOOM buffer is still shown.
+        void RestoreStatusBar() const
+        {
+            const HWND npp = PluginImpl::instance().getNppData()._nppHandle;
+            if (static_cast<uintptr_t>(::SendMessageW(npp, NPPM_GETCURRENTBUFFERID, 0, 0)) != active_scintilla_buffer_id) { return; }
+            int lang = 0;
+            ::SendMessageW(npp, NPPM_GETCURRENTLANGTYPE, 0, reinterpret_cast<LPARAM>(&lang));
+            std::wstring desc(static_cast<size_t>(::SendMessageW(npp, NPPM_GETLANGUAGEDESC, static_cast<WPARAM>(lang), 0)), L'\0');
+            ::SendMessageW(npp, NPPM_GETLANGUAGEDESC, static_cast<WPARAM>(lang), reinterpret_cast<LPARAM>(desc.data()));
+            ::SendMessageW(npp, NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(desc.c_str()));
         }
 
         RenderContext()
@@ -451,25 +468,11 @@ private:
         }
 
         ctx.style_bytes.assign(ctx.text_frame_buffer.size(), 0);   // '\n' keeps style 0
-        if (ctx.color_scheme == ColorScheme::Surface) {
-            ascii_raster::CellSurfaceKinds(ascii_raster::GBufferView{ frame.surface, frame.light }, ctx.cols, ctx.rows, ctx.cell_kinds);
-            for (int y = 0; y < ctx.rows; ++y) {
-                for (int x = 0; x < ctx.cols; ++x) {
-                    const int kind = std::min<int>(ctx.cell_kinds[static_cast<size_t>(y) * ctx.cols + x], MJ_SURFACE_WEAPON);
-                    ctx.style_bytes[static_cast<size_t>(y) * ctx.stride + x] = static_cast<char>(kSurfaceStyleBase + kind);
-                }
-            }
-        }
-        else {
-            ctx.cell_pixels.resize(static_cast<size_t>(ctx.cols) * ctx.rows);
-            ascii_raster::ResizeArea(
-                reinterpret_cast<const uint8_t*>(frame.rgb), frame.width, frame.height, 4,
-                ctx.cols, ctx.rows, reinterpret_cast<uint8_t*>(ctx.cell_pixels.data()));
-            for (int y = 0; y < ctx.rows; ++y) {
-                for (int x = 0; x < ctx.cols; ++x) {
-                    const int bucket = ascii_raster::HueBucket(ctx.cell_pixels[static_cast<size_t>(y) * ctx.cols + x]);
-                    ctx.style_bytes[static_cast<size_t>(y) * ctx.stride + x] = static_cast<char>(kPictureStyleBase + bucket);
-                }
+        ascii_raster::CellSurfaceKinds(ascii_raster::GBufferView{ frame.surface, frame.light }, ctx.cols, ctx.rows, ctx.cell_kinds);
+        for (int y = 0; y < ctx.rows; ++y) {
+            for (int x = 0; x < ctx.cols; ++x) {
+                const int kind = std::min<int>(ctx.cell_kinds[static_cast<size_t>(y) * ctx.cols + x], MJ_SURFACE_WEAPON);
+                ctx.style_bytes[static_cast<size_t>(y) * ctx.stride + x] = static_cast<char>(kSurfaceStyleBase + kind);
             }
         }
 
@@ -577,15 +580,9 @@ private:
         st.paint_ms += t_end - t_sci;
         if (++st.frames < kStatsLogInterval) { return; }
 
-        std::string label = RenderModeName(ctx.render_mode);
-        if (ctx.render_mode == RenderMode::AsciiColor) {
-            label += " / ";
-            label += ColorSchemeName(ctx.color_scheme);
-        }
-
         const double n = static_cast<double>(st.frames);
         LOG_DEBUG("[%s] %dx%d | %.1f fps | convert %.2f ms | scintilla %.2f ms (calls %lld, runs %lld) | paint %.2f ms"
-            , label.c_str()
+            , RenderModeName(ctx.render_mode)
             , ctx.cols, ctx.rows
             , (st.intervals > 0) ? 1000.0 * st.intervals / st.interval_ms : 0.0
             , st.convert_ms / n
@@ -699,45 +696,16 @@ static LRESULT CALLBACK _KeyHookProc(
             }
             else
             {
+                const bool isFirstKeyDown = !isKeyReleased && !wasKeyDown;
                 switch (vkCode) {
-                case VK_F1: {
-                    // F1 cycles the main modes; leaving the debug view continues from the mode it was opened from
-                    if (isKeyReleased) {
-                        const RenderMode base = (s_render_ctx->render_mode == RenderMode::SurfaceDebug)
-                            ? s_render_ctx->mode_before_debug : s_render_ctx->render_mode;
-                        s_render_ctx->SwitchRenderMode(
-                            (base == RenderMode::Ascii) ? RenderMode::AsciiColor :
-                            (base == RenderMode::AsciiColor) ? RenderMode::ColorBlock :
-                            RenderMode::Ascii);
-                    }
+                case VK_F1:
+                    if (isFirstKeyDown) { s_render_ctx->NextRenderMode(); }
                     bHandled = true;
                     break;
-                }
-                case VK_F2: {
-                    // F2 switches the ASCII colour source
-                    if (isKeyReleased) {
-                        auto& scheme = s_render_ctx->color_scheme;
-                        scheme = (scheme == ColorScheme::Surface) ? ColorScheme::Picture : ColorScheme::Surface;
-                        s_render_ctx->stats = {};
-                        LOG_DEBUG("----- COLOR SCHEME: %s", ColorSchemeName(scheme));
-                    }
+                case VK_F2:
+                    if (isFirstKeyDown) { s_render_ctx->ToggleSurfaceDebug(); }
                     bHandled = true;
                     break;
-                }
-                case VK_F3: {
-                    // F3 toggles the surface debug view
-                    if (isKeyReleased) {
-                        if (s_render_ctx->render_mode == RenderMode::SurfaceDebug) {
-                            s_render_ctx->SwitchRenderMode(s_render_ctx->mode_before_debug);
-                        }
-                        else {
-                            s_render_ctx->mode_before_debug = s_render_ctx->render_mode;
-                            s_render_ctx->SwitchRenderMode(RenderMode::SurfaceDebug);
-                        }
-                    }
-                    bHandled = true;
-                    break;
-                }
                 default:
                     break;
                 }
@@ -849,6 +817,9 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
                 }
                 else if (bNewState && s_render_ctx->render_mode == RenderMode::AsciiColor) {
                     s_render_ctx->ApplyColorStyles();
+                }
+                if (bNewState) {
+                    s_render_ctx->ShowRenderMode();
                 }
             }
         }
@@ -1011,6 +982,7 @@ void PluginImpl::COMMAND_StartDOOM()
     }
 
     s_render_ctx->flag_update_frame = true;
+    s_render_ctx->ShowRenderMode();
 
     ::SetTimer(nppData._nppHandle, 
         reinterpret_cast<UINT_PTR>(&PluginImpl::instance()), 
@@ -1037,6 +1009,7 @@ void PluginImpl::COMMAND_StopDOOM()
     s_render_ctx->flag_update_frame = false;
     ::KillTimer(pluginInst.getNppData()._nppHandle, reinterpret_cast<UINT_PTR>(&pluginInst));
     s_render_ctx->RestoreViewSettings();
+    s_render_ctx->RestoreStatusBar();
     s_render_ctx.reset();
 }
 

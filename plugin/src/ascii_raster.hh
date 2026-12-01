@@ -305,21 +305,6 @@ namespace ascii_raster
         }
     }
 
-    // 0 = grey (too dark or washed out), 1..6 = red, yellow, green, cyan, blue, magenta. (60 deg bands)
-    inline int HueBucket(const uint32_t bgra)
-    {
-        const float b = (bgra & 0xFF) / 255.0f, g = ((bgra >> 8) & 0xFF) / 255.0f, r = ((bgra >> 16) & 0xFF) / 255.0f;
-        const float max_c = std::max({ r, g, b }), min_c = std::min({ r, g, b }), delta = max_c - min_c;
-        if (max_c < 0.12f || delta / max_c < 0.25f) { return 0; }
-
-        float hue = 0.0f;
-        if (max_c == r)      { hue = 60.0f * std::fmod((g - b) / delta, 6.0f); }
-        else if (max_c == g) { hue = 60.0f * ((b - r) / delta + 2.0f); }
-        else                 { hue = 60.0f * ((r - g) / delta + 4.0f); }
-        if (hue < 0.0f) { hue += 360.0f; }
-        return 1 + static_cast<int>((hue + 30.0f) / 60.0f) % 6;
-    }
-
     // Distinct colour per surface id for the surface debug view, 0xBBGGRR.
     inline uint32_t SurfaceDebugColor(const uint16_t id)
     {
