@@ -1,5 +1,6 @@
 //
-// MJDOOM G-buffer: Records which surface drew each pixel of the 3D view, at which light level, and which way walls face.
+// MJDOOM G-buffer: Records which surface drew each pixel of the 3D view, its light level and the facing of walls.
+// The things and linedefs behind those surfaces go into tables the host looks up by surface index.
 //
 #include <string.h>
 
@@ -13,6 +14,9 @@ _Static_assert(MJ_LIGHT_LEVELS == NUMCOLORMAPS, "light levels");
 uint16_t MJ_SurfaceBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
 uint8_t  MJ_LightBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
 uint8_t  MJ_FacingBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
+mj_thing_t MJ_ThingTable[MAXVISSPRITES];
+int        MJ_ThingCount;
+mj_line_t  MJ_LineTable[MJ_SURFACE_INDEX_MASK + 1];     // surface ids can't tell apart more linedefs
 
 uint16_t MJ_CurrentSurface;
 static uint8_t current_facing;
@@ -89,6 +93,33 @@ void MJ_SetWallSurface(int line, angle_t seg_angle)
     current_facing = (uint8_t)((seg_angle + ANG90 - viewangle) >> 24);
 }
 
+void MJ_RecordThing(int index, const mobj_t *thing)
+{
+    if (index < 0 || index >= MAXVISSPRITES)
+    {
+        return;
+    }
+    MJ_ThingTable[index].type = (uint16_t)thing->type;
+    MJ_ThingTable[index].sprite = (uint16_t)thing->sprite;
+    MJ_ThingTable[index].flags = (uint32_t)thing->flags;
+    if (index >= MJ_ThingCount)
+    {
+        MJ_ThingCount = index + 1;
+    }
+}
+
+int MJ_UpdateLineTable(void)
+{
+    const int count = (numlines < MJ_SURFACE_INDEX_MASK + 1) ? numlines : MJ_SURFACE_INDEX_MASK + 1;
+
+    for (int i = 0; i < count; ++i)
+    {
+        MJ_LineTable[i].special = (uint16_t)lines[i].special;
+        MJ_LineTable[i].flags = (uint16_t)lines[i].flags;
+    }
+    return count;
+}
+
 void MJ_DrawColumn(void)              { R_DrawColumn();              RecordColumn(); }
 void MJ_DrawColumnLow(void)           { R_DrawColumnLow();           RecordColumn(); }
 void MJ_DrawFuzzColumn(void)          { R_DrawFuzzColumn();          RecordColumn(); }
@@ -114,4 +145,5 @@ void MJ_GBufferClear(void)
     memset(MJ_SurfaceBuffer, 0, sizeof(MJ_SurfaceBuffer));
     memset(MJ_LightBuffer, 0, sizeof(MJ_LightBuffer));
     memset(MJ_FacingBuffer, 0, sizeof(MJ_FacingBuffer));
+    MJ_ThingCount = 0;
 }

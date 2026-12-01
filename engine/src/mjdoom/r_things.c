@@ -405,10 +405,8 @@ R_DrawVisSprite
     dc_colormap = vis->colormap;
 #ifdef MJDOOM
     // Things are drawn from the `vissprites` array, the player weapon from a vissprite on the stack.
-    // Monsters and players are shootable and bleed, unlike barrels (no blood) and corpses (not shootable)
     if (vis >= vissprites && vis < vissprites + MAXVISSPRITES)
-	MJ_CurrentSurface = MJ_SURFACE_ID(((vis->mobjflags & (MF_SHOOTABLE | MF_NOBLOOD)) == MF_SHOOTABLE)
-	    ? MJ_SURFACE_MONSTER : MJ_SURFACE_THING, vis - vissprites);
+	MJ_CurrentSurface = MJ_SURFACE_ID(MJ_SURFACE_THING, vis - vissprites);
     else
 	MJ_CurrentSurface = MJ_SURFACE_ID(MJ_SURFACE_WEAPON, 0);
 #endif
@@ -553,6 +551,9 @@ void R_ProjectSprite (mobj_t* thing)
     // store information in a vissprite
     vis = R_NewVisSprite ();
     vis->mobjflags = thing->flags;
+#ifdef MJDOOM
+    MJ_RecordThing((int)(vis - vissprites), thing);
+#endif
     vis->scale = xscale<<detailshift;
     vis->gx = thing->x;
     vis->gy = thing->y;

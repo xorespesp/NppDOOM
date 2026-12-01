@@ -112,6 +112,10 @@ void I_FinishUpdate(void)
     frame.surface = gbuffer ? MJ_SurfaceBuffer : NULL;
     frame.light = gbuffer ? MJ_LightBuffer : NULL;
     frame.facing = gbuffer ? MJ_FacingBuffer : NULL;
+    frame.things = gbuffer ? MJ_ThingTable : NULL;
+    frame.thing_count = gbuffer ? MJ_ThingCount : 0;
+    frame.lines = gbuffer ? MJ_LineTable : NULL;
+    frame.line_count = gbuffer ? MJ_UpdateLineTable() : 0;
     MJ_Host.present(MJ_Host.user, &frame);
 
     if (gbuffer)

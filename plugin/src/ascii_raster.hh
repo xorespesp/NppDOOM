@@ -9,8 +9,7 @@
 
 #include "../../engine/src/mjdoom/mjdoom.h"
 
-// Frame -> text conversion for the ASCII modes, driven by the engine G-buffer.
-// Plain C++: box filtering and lookups on a 320x200 frame need no image library.
+// Turns engine frames into text for the ASCII modes. Plain C++, since a 320x200 frame needs no image library.
 namespace ascii_raster
 {
     struct GrayImage final
@@ -22,7 +21,7 @@ namespace ascii_raster
         uint8_t At(const int x, const int y) const noexcept { return pixels[static_cast<size_t>(y) * width + x]; }
     };
 
-    // Where the converters write: `cols` glyphs per row, rows `stride` bytes apart.
+    // Text output of the converters, `cols` glyphs per row and rows `stride` bytes apart.
     struct TextGrid final
     {
         int cols{ 0 }, rows{ 0 }, stride{ 0 };
@@ -31,16 +30,26 @@ namespace ascii_raster
         char* Row(const int y) const noexcept { return text + static_cast<size_t>(y) * stride; }
     };
 
-    // The engine G-buffer, see mjdoom.h.
+    // One frame's G-buffer from the engine. (layout in mjdoom.h)
     struct GBufferView final
     {
         const uint16_t* surface{ nullptr };
         const uint8_t* light{ nullptr };
+        const uint8_t* facing{ nullptr };
+        const mj_thing_t* things{ nullptr };
+        const mj_line_t* lines{ nullptr };
+        int thing_count{ 0 }, line_count{ 0 };
         int width{ MJ_FRAME_WIDTH }, height{ MJ_FRAME_HEIGHT };
 
         uint16_t Surface(const int x, const int y) const noexcept { return surface[static_cast<size_t>(y) * width + x]; }
         uint8_t Light(const int x, const int y) const noexcept { return light[static_cast<size_t>(y) * width + x]; }
+        uint8_t Facing(const int x, const int y) const noexcept { return facing[static_cast<size_t>(y) * width + x]; }
     };
+
+    inline GBufferView FrameGBuffer(const mj_frame_t& frame)
+    {
+        return { frame.surface, frame.light, frame.facing, frame.things, frame.lines, frame.thing_count, frame.line_count };
+    }
 
     using ToneLut = std::array<uint8_t, 256>;
 
@@ -64,8 +73,8 @@ namespace ascii_raster
         }
     }
 
-    // Box filter over `channels` interleaved 8-bit values: each output pixel averages the source area it covers
-    // (partial pixels weighted); also works for slight upscaling.
+    // Box filter over `channels` interleaved 8-bit values.
+    // Each output pixel is the weighted average of the source area it covers, which also works for slight upscaling.
     inline void ResizeArea(
         const uint8_t* src, const int src_w, const int src_h, const int channels,
         const int dst_w, const int dst_h, uint8_t* dst)
@@ -123,7 +132,7 @@ namespace ascii_raster
         return ramp[static_cast<size_t>(ink * static_cast<float>(ramp.size() - 1) + 0.5f)];
     }
 
-    // `line_deg`: edge direction 0..180 deg, y up. `low`: the line sits in the lower half of the cell.
+    // Glyph for an edge running at `line_deg` (0..180 deg, y up), `low` when it sits in the lower half of the cell.
     inline char LineGlyph(const double line_deg, const bool low)
     {
         // Glyphs are taller than wide, so `/` and `\` already cover fairly steep lines.
@@ -147,18 +156,166 @@ namespace ascii_raster
     struct EngineOptions final
     {
         bool dark_background{ true };
-        const ToneLut* tone{ nullptr };     // applied to the image brightness (things, sky, 2D parts)
+        const ToneLut* tone{ nullptr };     // curve applied to the picture brightness
         float texture_mix{ 0.3f };          // how much wall/flat texture brightness leaks into the light tone
     };
 
-    // Ramps from no ink to the most ink, per surface kind. 2D parts (HUD, menus) have no G-buffer data
-    // and fall back to picture brightness with `kOverlayRamp`.
+    // What a cell shows. Picks its glyph and colour.
+    enum class Look : uint8_t
+    {
+        Overlay,        // 2D parts (HUD, menus), no G-buffer data
+        Wall,
+        Floor,
+        Ceiling,
+        Sky,
+        HeldWeapon,     // the player's own weapon
+        Usable,         // wall of a line with an action: door, switch, lift
+        Exit,           // wall of a level exit line
+        Monster,        // first sprite look, see `IsSprite`
+        Projectile,
+        Health,
+        Armor,
+        Weapon,         // weapon to pick up
+        Ammo,
+        KeyBlue,
+        KeyYellow,
+        KeyRed,
+        Powerup,        // any other pickup
+        Barrel,
+        Obstacle,       // decoration that blocks the way
+        Decoration,     // corpses, gore and decoration you can walk through
+        Count,
+    };
+
+    constexpr bool IsSprite(const Look look) { return look >= Look::Monster && look < Look::Count; }
+
+    // Glyph of the looks drawn with a single glyph, 0 for the ramp-drawn ones.
+    constexpr auto kLookGlyphs = std::to_array<char>({
+        0,      // Overlay
+        0,      // Wall
+        0,      // Floor
+        0,      // Ceiling
+        ' ',    // Sky
+        0,      // HeldWeapon
+        '#',    // Usable
+        '>',    // Exit
+        0,      // Monster
+        '*',    // Projectile
+        '+',    // Health
+        '[',    // Armor
+        ')',    // Weapon
+        '!',    // Ammo
+        '&',    // KeyBlue
+        '&',    // KeyYellow
+        '&',    // KeyRed
+        '$',    // Powerup
+        '0',    // Barrel
+        '%',    // Obstacle
+        'o',    // Decoration
+    });
+    static_assert(kLookGlyphs.size() == static_cast<size_t>(Look::Count));
+
+    // Colour per look on a dark background, 0xRRGGBB. 0 keeps the editor's text colour.
+    constexpr auto kLookColors = std::to_array<uint32_t>({
+        0x000000,   // Overlay
+        0xC4B496,   // Wall: warm stone
+        0x967850,   // Floor: brown
+        0x6E8296,   // Ceiling: slate
+        0x78A0DC,   // Sky
+        0x969696,   // HeldWeapon: grey
+        0xBEA069,   // Usable: brass
+        0xF05ADC,   // Exit: magenta
+        0xFF463C,   // Monster: red
+        0xFF8C1E,   // Projectile: orange
+        0x5AE66E,   // Health: green
+        0x3CC896,   // Armor: teal green
+        0x96E646,   // Weapon: lime
+        0x6EC85A,   // Ammo: green
+        0x5A8CFF,   // KeyBlue
+        0xFFDC3C,   // KeyYellow
+        0xFF7878,   // KeyRed: lighter than monsters
+        0xBE82FF,   // Powerup: violet
+        0xD29646,   // Barrel: amber
+        0xA0968C,   // Obstacle: warm grey
+        0x826E64,   // Decoration: dim brown
+    });
+    static_assert(kLookColors.size() == static_cast<size_t>(Look::Count));
+
+    // Glyph ramps of the other looks, from no ink to the most ink. No glyph is shared between looks, except in 2D parts.
     constexpr std::string_view kOverlayRamp{ " .`:_+*?%S#@" };
-    constexpr std::string_view kWallRamp{ " .,:;+*%#@" };
-    constexpr std::string_view kFloorRamp{ " .,:;" };
-    constexpr std::string_view kCeilingRamp{ " `'^\"" };
-    constexpr std::string_view kSkyRamp{ " .,:" };
-    constexpr std::string_view kThingRamp{ " .:+*%&#@" };
+    constexpr std::string_view kWallRamp{ " '\"" };
+    constexpr std::string_view kFloorRamp{ ".," };              // no blank, so walkable floor always shows
+    constexpr std::string_view kCeilingRamp{ " `" };
+    constexpr std::string_view kHeldWeaponRamp{ " :;" };
+    constexpr std::string_view kMonsterRamp{ "xXHM@" };
+
+    constexpr float kSpriteCover{ 0.25f };                      // share of a cell a sprite needs to claim it
+
+    // Doom's own numbering in `mj_thing_t` and `mj_line_t`. (vanilla values from info.h, p_mobj.h, doomdata.h)
+    namespace doom
+    {
+        constexpr uint32_t MF_SPECIAL{ 0x1 }, MF_SOLID{ 0x2 }, MF_SHOOTABLE{ 0x4 }, MF_MISSILE{ 0x10000 }, MF_NOBLOOD{ 0x80000 }, MF_CORPSE{ 0x100000 };
+        constexpr uint16_t ML_SECRET{ 32 };
+        constexpr uint16_t SPR_ARM1{ 55 }, SPR_ARM2{ 56 }, SPR_BON1{ 60 }, SPR_BON2{ 61 }, SPR_BKEY{ 62 }, SPR_RKEY{ 63 }, SPR_YKEY{ 64 },
+            SPR_BSKU{ 65 }, SPR_RSKU{ 66 }, SPR_YSKU{ 67 }, SPR_STIM{ 68 }, SPR_MEDI{ 69 }, SPR_CLIP{ 78 }, SPR_AMMO{ 79 }, SPR_ROCK{ 80 },
+            SPR_BROK{ 81 }, SPR_CELL{ 82 }, SPR_CELP{ 83 }, SPR_SHEL{ 84 }, SPR_SBOX{ 85 }, SPR_BPAK{ 86 }, SPR_BFUG{ 87 }, SPR_MGUN{ 88 },
+            SPR_CSAW{ 89 }, SPR_LAUN{ 90 }, SPR_PLAS{ 91 }, SPR_SHOT{ 92 }, SPR_SGN2{ 93 };
+
+        // Line specials that end the level. (switch 11, 51; walk-over 52, 124)
+        constexpr bool IsExitSpecial(const uint16_t special) { return special == 11 || special == 51 || special == 52 || special == 124; }
+    }
+
+    // Pickups go by sprite, as `P_TouchSpecialThing` tells them apart, everything else by its flags right now.
+    inline Look ThingLook(const mj_thing_t& thing)
+    {
+        using namespace doom;
+        if (thing.flags & MF_MISSILE) { return Look::Projectile; }
+        if (thing.flags & MF_SPECIAL) {
+            switch (thing.sprite) {
+            case SPR_STIM: case SPR_MEDI: case SPR_BON1:
+                return Look::Health;
+            case SPR_ARM1: case SPR_ARM2: case SPR_BON2:
+                return Look::Armor;
+            case SPR_SHOT: case SPR_SGN2: case SPR_MGUN: case SPR_LAUN: case SPR_PLAS: case SPR_BFUG: case SPR_CSAW:
+                return Look::Weapon;
+            case SPR_CLIP: case SPR_AMMO: case SPR_SHEL: case SPR_SBOX: case SPR_ROCK: case SPR_BROK: case SPR_CELL: case SPR_CELP: case SPR_BPAK:
+                return Look::Ammo;
+            case SPR_BKEY: case SPR_BSKU:
+                return Look::KeyBlue;
+            case SPR_YKEY: case SPR_YSKU:
+                return Look::KeyYellow;
+            case SPR_RKEY: case SPR_RSKU:
+                return Look::KeyRed;
+            default:
+                return Look::Powerup;
+            }
+        }
+        if (thing.flags & MF_CORPSE) { return Look::Decoration; }
+        if (thing.flags & MF_SHOOTABLE) { return (thing.flags & MF_NOBLOOD) ? Look::Barrel : Look::Monster; }
+        return (thing.flags & MF_SOLID) ? Look::Obstacle : Look::Decoration;
+    }
+
+    inline Look LineLook(const mj_line_t& line)
+    {
+        if (line.special == 0) { return Look::Wall; }
+        if (doom::IsExitSpecial(line.special)) { return Look::Exit; }
+        // Secret doors stay hidden, as on the automap.
+        return (line.flags & doom::ML_SECRET) ? Look::Wall : Look::Usable;
+    }
+
+    inline Look SurfaceLook(const GBufferView& gb, const uint16_t id)
+    {
+        const unsigned index = static_cast<unsigned>(id & MJ_SURFACE_INDEX_MASK);
+        switch (MJ_SURFACE_KIND(id)) {
+        case MJ_SURFACE_WALL:    return (gb.lines && index < static_cast<unsigned>(gb.line_count)) ? LineLook(gb.lines[index]) : Look::Wall;
+        case MJ_SURFACE_FLOOR:   return Look::Floor;
+        case MJ_SURFACE_CEILING: return Look::Ceiling;
+        case MJ_SURFACE_SKY:     return Look::Sky;
+        case MJ_SURFACE_THING:   return (gb.things && index < static_cast<unsigned>(gb.thing_count)) ? ThingLook(gb.things[index]) : Look::Decoration;
+        case MJ_SURFACE_WEAPON:  return Look::HeldWeapon;
+        default:                 return Look::Overlay;
+        }
+    }
 
     // G-buffer pixel range [begin, end) covered by text cell `i` out of `count` along one axis.
     inline void CellSpan(const int i, const int count, const int size, int& begin, int& end)
@@ -169,51 +326,84 @@ namespace ascii_raster
         begin = std::min(begin, end - 1);
     }
 
-    // Most common surface id in a G-buffer rectangle, and the mean light level of its pixels.
-    inline uint16_t MajoritySurface(const GBufferView& gb, const int x0, const int x1, const int y0, const int y1, float* mean_light = nullptr)
+    // What the G-buffer holds under one text cell.
+    struct CellInfo final
+    {
+        float light{ 0.0f };                // mean light level of the pixels of `id`
+        uint16_t id{ MJ_SURFACE_NONE };     // surface with the most pixels
+        uint8_t facing{ 0 };                // facing of that surface, walls only
+        Look look{ Look::Overlay };         // what the cell shows, see `ReadCell`
+    };
+
+    // Reads the G-buffer pixels [x0,x1) x [y0,y1) of one text cell.
+    // A sprite covering `kSpriteCover` of the cell claims it without the most pixels, so small sprites don't vanish.
+    // Monsters claim before other sprites.
+    inline CellInfo ReadCell(const GBufferView& gb, const int x0, const int x1, const int y0, const int y1)
     {
         // Cells cover a handful of pixels, so a short linear table beats a hash map.
         std::array<uint16_t, 64> ids{};
         std::array<int, 64> counts{};
         std::array<int, 64> light_sums{};
-        int n = 0;
+        std::array<uint8_t, 64> facings{};
+        size_t n = 0;
         for (int y = y0; y < y1; ++y) {
             for (int x = x0; x < x1; ++x) {
                 const uint16_t id = gb.Surface(x, y);
-                int k = 0;
+                size_t k = 0;
                 while (k < n && ids[k] != id) { ++k; }
                 if (k == n) {
-                    if (n == static_cast<int>(ids.size())) { continue; }
+                    if (n == ids.size()) { continue; }
                     ids[n] = id;
                     counts[n] = 0;
                     light_sums[n] = 0;
+                    facings[n] = gb.facing ? gb.Facing(x, y) : uint8_t{ 0 };
                     ++n;
                 }
                 counts[k]++;
                 light_sums[k] += gb.Light(x, y);
             }
         }
-        int best = 0;
-        for (int k = 1; k < n; ++k) {
+
+        CellInfo cell;
+        if (n == 0) { return cell; }
+        std::array<Look, 64> looks{};
+        size_t best = 0, best_sprite = n;
+        int monster_pixels = 0, sprite_pixels = 0;
+        for (size_t k = 0; k < n; ++k) {
+            looks[k] = SurfaceLook(gb, ids[k]);
             if (counts[k] > counts[best]) { best = k; }
+            if (looks[k] == Look::Monster) {
+                monster_pixels += counts[k];
+            }
+            else if (IsSprite(looks[k])) {
+                sprite_pixels += counts[k];
+                if (best_sprite == n || counts[k] > counts[best_sprite]) { best_sprite = k; }
+            }
         }
-        if (mean_light) { *mean_light = (n > 0) ? static_cast<float>(light_sums[best]) / counts[best] : 0.0f; }
-        return (n > 0) ? ids[best] : static_cast<uint16_t>(MJ_SURFACE_NONE);
+        cell.id = ids[best];
+        cell.light = static_cast<float>(light_sums[best]) / static_cast<float>(counts[best]);
+        cell.facing = facings[best];
+        const float claim = kSpriteCover * static_cast<float>((x1 - x0) * (y1 - y0));
+        if (static_cast<float>(monster_pixels) >= claim) { cell.look = Look::Monster; }
+        else if (static_cast<float>(sprite_pixels) >= claim) { cell.look = looks[best_sprite]; }
+        else { cell.look = looks[best]; }
+        return cell;
     }
 
-    // Outline glyph for G-buffer cell [x0,x1) x [y0,y1), 0 if no two 3D surfaces meet.
-    // A pixel boundary belongs to the left/upper pixel's cell, so each one is drawn once.
+    // Outline glyph for G-buffer cell [x0,x1) x [y0,y1), or 0 if no two 3D surfaces meet in it.
+    // Each pixel boundary belongs to the cell of its left/upper pixel, so it is drawn once.
     inline char BoundaryGlyph(const GBufferView& gb, const int x0, const int x1, const int y0, const int y1)
     {
         // DOOM pixels are 1.2 times taller than wide on a 4:3 screen.
         constexpr double kPixelAspect = 1.2;
 
-        int vertical = 0, horizontal = 0;
+        int vertical = 0, horizontal = 0, floor_edges = 0;
         double sum_x = 0.0, sum_y = 0.0, sum_xx = 0.0, sum_yy = 0.0, sum_xy = 0.0;
-        const auto add = [&](const double px, const double py_pixels) {
+        const auto add = [&](const double px, const double py_pixels, const uint16_t a, const uint16_t b) {
             const double py = py_pixels * kPixelAspect;
             sum_x += px; sum_y += py;
             sum_xx += px * px; sum_yy += py * py; sum_xy += px * py;
+            if ((MJ_SURFACE_KIND(a) == MJ_SURFACE_FLOOR) != (MJ_SURFACE_KIND(b) == MJ_SURFACE_FLOOR)) { ++floor_edges; }
         };
 
         for (int y = y0; y < y1; ++y) {
@@ -222,11 +412,11 @@ namespace ascii_raster
                 if (MJ_SURFACE_KIND(id) == MJ_SURFACE_NONE) { continue; }
                 if (x + 1 < gb.width) {
                     const uint16_t right = gb.Surface(x + 1, y);
-                    if (right != id && MJ_SURFACE_KIND(right) != MJ_SURFACE_NONE) { ++vertical; add(x + 1.0, y + 0.5); }
+                    if (right != id && MJ_SURFACE_KIND(right) != MJ_SURFACE_NONE) { ++vertical; add(x + 1.0, y + 0.5, id, right); }
                 }
                 if (y + 1 < gb.height) {
                     const uint16_t below = gb.Surface(x, y + 1);
-                    if (below != id && MJ_SURFACE_KIND(below) != MJ_SURFACE_NONE) { ++horizontal; add(x + 0.5, y + 1.0); }
+                    if (below != id && MJ_SURFACE_KIND(below) != MJ_SURFACE_NONE) { ++horizontal; add(x + 0.5, y + 1.0, id, below); }
                 }
             }
         }
@@ -236,18 +426,39 @@ namespace ascii_raster
 
         const double mean_row = sum_y / n / kPixelAspect;
         const bool low = (mean_row - y0) / (y1 - y0) > 0.5;
-        if (horizontal == 0) { return '|'; }
-        if (vertical == 0) { return low ? '_' : '-'; }
-
-        // Principal axis of the boundary points: the direction the outline runs in.
-        const double mx = sum_x / n, my = sum_y / n;
-        return LineGlyph(AxisDegrees(sum_xx / n - mx * mx, sum_yy / n - my * my, sum_xy / n - mx * my), low);
+        char glyph = 0;
+        if (horizontal == 0) { glyph = '|'; }
+        else if (vertical == 0) { glyph = low ? '_' : '-'; }
+        else {
+            // The outline runs along the principal axis of the boundary points.
+            const double mx = sum_x / n, my = sum_y / n;
+            glyph = LineGlyph(AxisDegrees(sum_xx / n - mx * mx, sum_yy / n - my * my, sum_xy / n - mx * my), low);
+        }
+        // `=` marks the floor edge, the outline of where the player can walk.
+        if ((glyph == '_' || glyph == '-') && floor_edges * 2 >= n) { glyph = '='; }
+        return glyph;
     }
 
+    // Writes the frame as text.
+    // Sprites fill their cells, the rest gets outlines where surfaces meet and glyphs from its look elsewhere.
     inline void FromGBuffer(const GrayImage& frame, const GBufferView& gb, const TextGrid& grid, const EngineOptions& opt)
     {
-        GrayImage cell;     // image brightness per cell, for textured parts and 2D overlays
-        ResizeArea(frame, grid.cols, grid.rows, cell);
+        GrayImage cell_image;   // picture brightness per cell
+        ResizeArea(frame, grid.cols, grid.rows, cell_image);
+
+        std::vector<CellInfo> cells(static_cast<size_t>(grid.cols) * grid.rows);
+        for (int y = 0; y < grid.rows; ++y) {
+            int y0 = 0, y1 = 0;
+            CellSpan(y, grid.rows, gb.height, y0, y1);
+            for (int x = 0; x < grid.cols; ++x) {
+                int x0 = 0, x1 = 0;
+                CellSpan(x, grid.cols, gb.width, x0, x1);
+                cells[static_cast<size_t>(y) * grid.cols + x] = ReadCell(gb, x0, x1, y0, y1);
+            }
+        }
+        const auto is_monster = [&](const int x, const int y) {
+            return x >= 0 && y >= 0 && x < grid.cols && y < grid.rows && cells[static_cast<size_t>(y) * grid.cols + x].look == Look::Monster;
+        };
 
         for (int y = 0; y < grid.rows; ++y) {
             int y0 = 0, y1 = 0;
@@ -257,16 +468,30 @@ namespace ascii_raster
             for (int x = 0; x < grid.cols; ++x) {
                 int x0 = 0, x1 = 0;
                 CellSpan(x, grid.cols, gb.width, x0, x1);
+                const CellInfo& cell = cells[static_cast<size_t>(y) * grid.cols + x];
+                const Look look = cell.look;
+                const char look_glyph = kLookGlyphs[static_cast<size_t>(look)];
 
-                uint8_t v = cell.At(x, y);
+                uint8_t v = cell_image.At(x, y);
                 if (opt.tone) { v = (*opt.tone)[v]; }
                 const float image = v / 255.0f;
 
-                float light = 0.0f;
-                const uint16_t id = MajoritySurface(gb, x0, x1, y0, y1, &light);
-                const unsigned kind = MJ_SURFACE_KIND(id);
-                if (kind == MJ_SURFACE_NONE) {
+                if (look == Look::Overlay) {
                     row[x] = RampGlyph(kOverlayRamp, image, opt.dark_background);
+                    continue;
+                }
+                if (look == Look::Monster) {
+                    // Brightness starts at 0.3, so monsters in the dark still show.
+                    row[x] = RampGlyph(kMonsterRamp, 0.3f + 0.7f * image, opt.dark_background);
+                    continue;
+                }
+                if (IsSprite(look)) {
+                    row[x] = look_glyph;
+                    continue;
+                }
+                // Cells next to a monster stay blank, which sets the monster apart from what is behind it.
+                if (look != Look::HeldWeapon && (is_monster(x - 1, y) || is_monster(x + 1, y) || is_monster(x, y - 1) || is_monster(x, y + 1))) {
+                    row[x] = ' ';
                     continue;
                 }
 
@@ -275,23 +500,37 @@ namespace ascii_raster
                     row[x] = edge;
                     continue;
                 }
+                if (look_glyph) {
+                    row[x] = look_glyph;
+                    continue;
+                }
 
                 // Light level 0 is the brightest of the 32 colormaps.
-                const float lit = 1.0f - std::min(light, static_cast<float>(MJ_LIGHT_LEVELS - 1)) / (MJ_LIGHT_LEVELS - 1);
-                const float shaded = lit * (1.0f - opt.texture_mix) + image * opt.texture_mix;
-                switch (kind) {
-                case MJ_SURFACE_WALL:    row[x] = RampGlyph(kWallRamp, shaded, opt.dark_background); break;
-                case MJ_SURFACE_FLOOR:   row[x] = RampGlyph(kFloorRamp, shaded, opt.dark_background); break;
-                case MJ_SURFACE_CEILING: row[x] = RampGlyph(kCeilingRamp, shaded, opt.dark_background); break;
-                case MJ_SURFACE_SKY:     row[x] = RampGlyph(kSkyRamp, image, opt.dark_background); break;
-                default:                 row[x] = RampGlyph(kThingRamp, image, opt.dark_background); break;  // things, weapon
+                const float lit = 1.0f - std::min(cell.light, static_cast<float>(MJ_LIGHT_LEVELS - 1)) / (MJ_LIGHT_LEVELS - 1);
+                float shaded = lit * (1.0f - opt.texture_mix) + image * opt.texture_mix;
+                if (look == Look::Wall) {
+                    // Walls darken as they turn away from the viewer, so corners show.
+                    // The squared, scaled-down curve leaves only the brightest walls at the densest glyph.
+                    const float facing_cos = static_cast<float>(std::cos(cell.facing * (2.0 * std::numbers::pi / 256.0)));
+                    shaded *= 0.5f + 0.5f * std::max(facing_cos, 0.0f);
+                    shaded = 0.85f * shaded * shaded;
+                    row[x] = RampGlyph(kWallRamp, shaded, opt.dark_background);
+                }
+                else if (look == Look::Floor) {
+                    row[x] = RampGlyph(kFloorRamp, shaded, opt.dark_background);
+                }
+                else if (look == Look::Ceiling) {
+                    row[x] = RampGlyph(kCeilingRamp, shaded, opt.dark_background);
+                }
+                else {
+                    row[x] = RampGlyph(kHeldWeaponRamp, image, opt.dark_background);
                 }
             }
         }
     }
 
-    // Majority surface kind of every cell, row-major `cols` x `rows`.
-    inline void CellSurfaceKinds(const GBufferView& gb, const int cols, const int rows, std::vector<uint8_t>& out)
+    // `CellInfo::look` of every cell, row-major `cols` x `rows`.
+    inline void CellLooks(const GBufferView& gb, const int cols, const int rows, std::vector<Look>& out)
     {
         out.resize(static_cast<size_t>(cols) * rows);
         for (int y = 0; y < rows; ++y) {
@@ -300,18 +539,40 @@ namespace ascii_raster
             for (int x = 0; x < cols; ++x) {
                 int x0 = 0, x1 = 0;
                 CellSpan(x, cols, gb.width, x0, x1);
-                out[static_cast<size_t>(y) * cols + x] = static_cast<uint8_t>(MJ_SURFACE_KIND(MajoritySurface(gb, x0, x1, y0, y1)));
+                out[static_cast<size_t>(y) * cols + x] = ReadCell(gb, x0, x1, y0, y1).look;
             }
         }
     }
 
-    // Distinct colour per surface id for the surface debug view, 0xBBGGRR.
-    inline uint32_t SurfaceDebugColor(const uint16_t id)
+    // Surface debug view colour of one cell as 0xBBGGRR, or `false` for 2D parts.
+    // Monsters are deep red and other sprites and action walls take their look colour. The rest of the level is coloured
+    // like a normal map (R, G, B = normal x right, y up, z toward the viewer). Outlines are darker.
+    inline bool DebugCellColor(const GBufferView& gb, const int x0, const int x1, const int y0, const int y1, uint32_t& bgr)
     {
-        uint32_t h = static_cast<uint32_t>(id) * 2654435761u;
-        h ^= h >> 15;
-        const uint32_t r = 64 + (h & 0x7F), g = 64 + ((h >> 8) & 0x7F), b = 64 + ((h >> 16) & 0x7F);
-        return r | (g << 8) | (b << 16);
+        const CellInfo cell = ReadCell(gb, x0, x1, y0, y1);
+        if (cell.look == Look::Overlay) { return false; }
+
+        double r = 0.0, g = 0.0, b = 0.0;
+        if (cell.look == Look::Monster) { r = 0.70; g = 0.05; b = 0.05; }
+        else if (cell.look == Look::Floor) { r = 0.50; g = 1.00; b = 0.50; }
+        else if (cell.look == Look::Ceiling) { r = 0.50; g = 0.00; b = 0.50; }
+        else if (cell.look == Look::Sky) { r = 0.20; g = 0.20; b = 0.40; }
+        else if (cell.look == Look::Wall) {
+            const double a = cell.facing * (2.0 * std::numbers::pi / 256.0);
+            r = 0.5 + 0.5 * std::sin(a);
+            g = 0.5;
+            b = 0.5 + 0.5 * std::cos(a);
+        }
+        else {
+            const uint32_t rgb = kLookColors[static_cast<size_t>(cell.look)];
+            r = ((rgb >> 16) & 0xFF) / 255.0;
+            g = ((rgb >> 8) & 0xFF) / 255.0;
+            b = (rgb & 0xFF) / 255.0;
+        }
+        const double shade = BoundaryGlyph(gb, x0, x1, y0, y1) ? 0.6 : 1.0;
+        const auto channel = [shade](const double c) { return static_cast<uint32_t>(std::clamp(c * shade * 255.0 + 0.5, 0.0, 255.0)); };
+        bgr = channel(r) | (channel(g) << 8) | (channel(b) << 16);
+        return true;
     }
 
 } // namespace ascii_raster

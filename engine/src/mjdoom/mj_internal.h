@@ -39,12 +39,23 @@ void MJ_LogFlush(void);
 extern uint16_t MJ_SurfaceBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
 extern uint8_t  MJ_LightBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
 extern uint8_t  MJ_FacingBuffer[MJ_FRAME_WIDTH * MJ_FRAME_HEIGHT];
+extern mj_thing_t MJ_ThingTable[];
+extern int        MJ_ThingCount;
+extern mj_line_t  MJ_LineTable[];
 
 // Surface the next column/span call draws; the renderer sets it right before drawing.
 extern uint16_t MJ_CurrentSurface;
 
 // Sets `MJ_CurrentSurface` to the wall of linedef `line` and the facing its columns record.
 void MJ_SetWallSurface(int line, angle_t seg_angle);
+
+struct mobj_s;
+
+// Keeps the thing behind vissprite `index` for `MJ_ThingTable`.
+void MJ_RecordThing(int index, const struct mobj_s *thing);
+
+// Copies the level's linedefs into `MJ_LineTable` and returns how many fit.
+int MJ_UpdateLineTable(void);
 
 #define MJ_SURFACE_ID(kind, index) \
     ((uint16_t)(((unsigned)(kind) << MJ_SURFACE_KIND_SHIFT) | ((unsigned)(index) & MJ_SURFACE_INDEX_MASK)))

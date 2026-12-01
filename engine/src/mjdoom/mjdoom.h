@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define MJ_API_VERSION 3
+#define MJ_API_VERSION 4
 
 #define MJ_FRAME_WIDTH  320
 #define MJ_FRAME_HEIGHT 200
@@ -27,13 +27,12 @@ extern "C" {
 enum
 {
     MJ_SURFACE_NONE    = 0,     // not drawn by the 3D view, or drawn over by 2D code (HUD, menus, wipes)
-    MJ_SURFACE_WALL    = 1,     // index: linedef
+    MJ_SURFACE_WALL    = 1,     // index: linedef, see `mj_frame_t::lines`
     MJ_SURFACE_FLOOR   = 2,     // index: plane height, so only height steps separate floors
     MJ_SURFACE_CEILING = 3,     // index: plane height
     MJ_SURFACE_SKY     = 4,
-    MJ_SURFACE_THING   = 5,     // non-monster sprites (items, decorations, corpses); index: vissprite of this frame (not stable across frames)
+    MJ_SURFACE_THING   = 5,     // index: vissprite of this frame (not stable across frames), see `mj_frame_t::things`
     MJ_SURFACE_WEAPON  = 6,
-    MJ_SURFACE_MONSTER = 7,     // sprites of living monsters and players; index: vissprite, as for `MJ_SURFACE_THING`
 };
 
 // Wall facing = direction of a wall's normal relative to the view, in 1/256 turns.
@@ -41,6 +40,21 @@ enum
 
 // Light level = index of the colormap a pixel was shaded with: 0 brightest .. 31 darkest, 32 invulnerability.
 #define MJ_LIGHT_LEVELS 32
+
+// The thing behind a sprite, in Doom's own numbering; the host decides what it means.
+typedef struct mj_thing
+{
+    uint16_t type;          // `mobjtype_t` (`MT_*`)
+    uint16_t sprite;        // `spritenum_t` (`SPR_*`)
+    uint32_t flags;         // `MF_*` flags as they are now, so a dead monster reads as a corpse
+} mj_thing_t;
+
+// A linedef, in Doom's own numbering.
+typedef struct mj_line
+{
+    uint16_t special;       // line action, 0 for none (one-shot switches drop it once used)
+    uint16_t flags;         // `ML_*` flags
+} mj_line_t;
 
 // Levels of `mj_host_t::log`.
 enum
@@ -58,6 +72,9 @@ typedef struct mj_frame
     const uint16_t* surface;        // G-buffer surface id per pixel, `NULL` unless enabled
     const uint8_t*  light;          // G-buffer light level per pixel, `NULL` unless enabled
     const uint8_t*  facing;         // G-buffer wall facing per pixel, `NULL` unless enabled
+    const mj_thing_t* things;       // G-buffer thing per vissprite index, `NULL` unless enabled
+    const mj_line_t*  lines;        // G-buffer line per linedef index, `NULL` unless enabled
+    int thing_count, line_count;
 } mj_frame_t;
 
 typedef struct mj_host

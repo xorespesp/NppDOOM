@@ -52,21 +52,10 @@ namespace
         }
     }
 
-    // ASCII colour mode styles. Plain text documents only use style 0, so these numbers are free.
-    constexpr int kSurfaceStyleBase{ 1 };       // + surface kind (`MJ_SURFACE_NONE` .. `MJ_SURFACE_WEAPON`)
+    // ASCII colour mode styles, one per `ascii_raster::Look`. Plain text documents only use style 0, so these numbers are free.
+    constexpr int kLookStyleBase{ 1 };
 
-    // Foreground colours for a dark background, 0 = the editor's own text colour.
-    constexpr std::array<COLORREF, 7> kSurfaceColors{
-        0,                      // 2D: status bar, menus, messages
-        RGB(196, 180, 150),     // wall: warm stone
-        RGB(150, 120,  80),     // floor: brown
-        RGB(110, 130, 150),     // ceiling: slate
-        RGB(120, 160, 220),     // sky
-        RGB(255,  90,  70),     // things: monsters, items, corpses
-        RGB(240, 200,  90),     // weapon
-    };
-
-    // The palette above is made for dark themes; light ones get a darker version.
+    // `ascii_raster::kLookColors` are made for dark themes; light ones get a darker version.
     COLORREF AdaptToBackground(const COLORREF color, const bool dark_background)
     {
         if (dark_background) { return color; }
@@ -95,7 +84,7 @@ namespace
         return static_cast<double>(c.QuadPart) * 1000.0 / freq;
     }
 
-    // `bgra` as stored by the engine: blue in the low byte.
+    // `bgra` as the engine stores it, with blue in the low byte.
     uint32_t QuantizeToIndicatorValue(const uint32_t bgra)
     {
         const auto q = [](const uint32_t c) -> uint32_t {
@@ -132,11 +121,11 @@ namespace
         bool dark_background{ false };
         ascii_raster::ToneLut gamma_lut{ ascii_raster::MakeGammaLut(kGamma) };
         ascii_raster::GrayImage gray_frame;             // luma of the current frame
-        std::vector<uint32_t> cell_pixels;              // colour modes: average BGRA per cell
-        std::vector<uint32_t> cell_values;              // colour modes: indicator value per cell
+        std::vector<uint32_t> cell_pixels;              // average BGRA per cell, for the block modes
+        std::vector<uint32_t> cell_values;              // indicator value per cell, for the block modes
         bool styles_dark{ false };                      // `dark_background` the colour styles were made for
-        std::vector<char> style_bytes;                  // ASCII colour mode: style of every document byte
-        std::vector<uint8_t> cell_kinds;                // ASCII colour mode: majority surface kind per cell
+        std::vector<char> style_bytes;                  // style of every document byte, for the ASCII colour mode
+        std::vector<ascii_raster::Look> cell_looks;     // look of each cell, for the ASCII colour mode
 
         std::atomic_bool flag_update_frame{ false };
 
@@ -212,7 +201,7 @@ namespace
             for (int i = 0, n = static_cast<int>(Sci(SCI_GETMARGINS)); i < n; ++i) {
                 margins_w += Sci(SCI_GETMARGINWIDTHN, i);
             }
-            // One spare column: the line number margin can grow by a digit once the grid is written.
+            // Leaves one column spare, since the line number margin can grow by a digit once the grid is written.
             const int avail_cols = static_cast<int>((key.client_w - margins_w) / cell_w) - 1;
             const int avail_rows = static_cast<int>(Sci(SCI_LINESONSCREEN));
 
@@ -241,13 +230,13 @@ namespace
                 , cols, rows, cell_w, cell_h, static_cast<int>(key.zoom), key.client_w, key.client_h, dark_background);
         }
 
-        // View-level settings (not per document): applied while DOOM is on screen, restored on pause/stop.
+        // These settings belong to the view, not the document, so they apply only while DOOM is on screen. (restored on pause and stop)
         void ApplyBlockViewSettings()
         {
             if (block_view_applied) { return; }
             saved_layout_cache = Sci(SCI_GETLAYOUTCACHE);
 
-            // NOTE: Don't hide the text style to save drawing spaces: hidden text gets zero width and the indicator boxes vanish with it.
+            // NOTE: Hiding the text style to skip drawing spaces doesn't work. Hidden text gets zero width, and the indicator boxes vanish with it.
             if (saved_layout_cache < SC_CACHE_PAGE) {
                 Sci(SCI_SETLAYOUTCACHE, SC_CACHE_PAGE);         // text never changes, keep line layouts
             }
@@ -283,7 +272,10 @@ namespace
                 Sci(SCI_STYLESETBACK, style, back);
                 Sci(SCI_STYLESETFORE, style, fore ? static_cast<sptr_t>(AdaptToBackground(fore, dark_background)) : plain);
             };
-            for (size_t i = 0; i < kSurfaceColors.size(); ++i) { define(kSurfaceStyleBase + static_cast<int>(i), kSurfaceColors[i]); }
+            for (size_t i = 0; i < ascii_raster::kLookColors.size(); ++i) {
+                const uint32_t rgb = ascii_raster::kLookColors[i];
+                define(kLookStyleBase + static_cast<int>(i), RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF));
+            }
             styles_dark = dark_background;
         }
 
@@ -346,14 +338,14 @@ namespace
             }
         }
 
-        // Notepad++ overwrites this part on every buffer switch.
+        // Shows the mode in the status bar's language field, which Notepad++ overwrites on every buffer switch.
         void ShowRenderMode() const
         {
             const std::wstring text = utils::string::c_wformat(L"%ls: %hs", PluginImpl::kPluginName.data(), RenderModeName(render_mode));
             ::SendMessageW(PluginImpl::instance().getNppData()._nppHandle, NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(text.c_str()));
         }
 
-        // Back to the language name, if the DOOM buffer is still shown.
+        // Puts the status bar back to the language name if the DOOM buffer is still shown.
         void RestoreStatusBar() const
         {
             const HWND npp = PluginImpl::instance().getNppData()._nppHandle;
@@ -389,7 +381,7 @@ namespace
 
 } // namespace
 
-// MJDOOM host for Notepad++: every frame is rendered into the DOOM buffer, keys go to the engine.
+// Hosts MJDOOM in Notepad++. Frames are drawn into the DOOM buffer and keys go to the engine.
 class DoomEngine final
 {
 public:
@@ -438,13 +430,13 @@ private:
         opt.dark_background = ctx.dark_background;
         opt.tone = &ctx.gamma_lut;
         opt.texture_mix = kTextureMix;
-        ascii_raster::FromGBuffer(ctx.gray_frame, ascii_raster::GBufferView{ frame.surface, frame.light }, grid, opt);
+        ascii_raster::FromGBuffer(ctx.gray_frame, ascii_raster::FrameGBuffer(frame), grid, opt);
         const double t_converted = QpcNowMs();
 
         {
             // https://scintillakr.sourceforge.net/ScintillaDoc.html#SCI_SETTARGETRANGE
             // https://scintillakr.sourceforge.net/ScintillaDoc.html#SCI_REPLACETARGETMINIMAL
-            // NOTE: Scintilla control has no Unicode mode, so we use `char *` here
+            // Scintilla text messages take bytes, so the frame buffer is `char`.
 
             const int orgVLine = (int)::SendMessageW(ctx.active_scintilla_hwnd, SCI_GETFIRSTVISIBLELINE, 0, 0);
             ::SendMessageW(ctx.active_scintilla_hwnd, SCI_SETTARGETRANGE, 0/*startPos*/, (WPARAM)ctx.text_frame_buffer.size()/*endPos*/);
@@ -468,11 +460,11 @@ private:
         }
 
         ctx.style_bytes.assign(ctx.text_frame_buffer.size(), 0);   // '\n' keeps style 0
-        ascii_raster::CellSurfaceKinds(ascii_raster::GBufferView{ frame.surface, frame.light }, ctx.cols, ctx.rows, ctx.cell_kinds);
+        ascii_raster::CellLooks(ascii_raster::FrameGBuffer(frame), ctx.cols, ctx.rows, ctx.cell_looks);
         for (int y = 0; y < ctx.rows; ++y) {
             for (int x = 0; x < ctx.cols; ++x) {
-                const int kind = std::min<int>(ctx.cell_kinds[static_cast<size_t>(y) * ctx.cols + x], MJ_SURFACE_WEAPON);
-                ctx.style_bytes[static_cast<size_t>(y) * ctx.stride + x] = static_cast<char>(kSurfaceStyleBase + kind);
+                const int look = static_cast<int>(ctx.cell_looks[static_cast<size_t>(y) * ctx.cols + x]);
+                ctx.style_bytes[static_cast<size_t>(y) * ctx.stride + x] = static_cast<char>(kLookStyleBase + look);
             }
         }
 
@@ -487,7 +479,7 @@ private:
         ctx.stats.sci_calls += 2;
     }
 
-    // Colour modes: one colour per cell, painted with value-coloured box indicators.
+    // Paints one colour per cell for the block modes.
     static double _drawColorCells(const mj_frame_t& frame)
     {
         auto& ctx = *s_render_ctx;
@@ -501,7 +493,7 @@ private:
 
         ctx.cell_values.resize(cell_count);
         if (ctx.render_mode == RenderMode::SurfaceDebug) {
-            const ascii_raster::GBufferView gb{ frame.surface, frame.light };
+            const ascii_raster::GBufferView gb = ascii_raster::FrameGBuffer(frame);
             for (int y = 0; y < ctx.rows; ++y) {
                 int y0 = 0, y1 = 0;
                 ascii_raster::CellSpan(y, ctx.rows, gb.height, y0, y1);
@@ -509,10 +501,10 @@ private:
                     int x0 = 0, x1 = 0;
                     ascii_raster::CellSpan(x, ctx.cols, gb.width, x0, x1);
                     const size_t i = static_cast<size_t>(y) * ctx.cols + x;
-                    const uint16_t id = ascii_raster::MajoritySurface(gb, x0, x1, y0, y1);
-                    ctx.cell_values[i] = (MJ_SURFACE_KIND(id) == MJ_SURFACE_NONE)
-                        ? QuantizeToIndicatorValue(ctx.cell_pixels[i])          // 2D parts keep their picture
-                        : (SC_INDICVALUEBIT | ascii_raster::SurfaceDebugColor(id));
+                    uint32_t color = 0;
+                    ctx.cell_values[i] = ascii_raster::DebugCellColor(gb, x0, x1, y0, y1, color)
+                        ? (SC_INDICVALUEBIT | color)
+                        : QuantizeToIndicatorValue(ctx.cell_pixels[i]);          // 2D parts show their picture colour
                 }
             }
         }
@@ -595,7 +587,7 @@ private:
     }
 
 public:
-    // Forwards a Windows virtual key to the engine; false for keys DOOM doesn't use.
+    // Forwards a Windows virtual key to the engine; `false` for keys DOOM doesn't use.
     static bool processKeyEventForDoom(
         const DWORD vkCode,
         const bool isKeyPressed)
@@ -630,7 +622,7 @@ private:
 
         if (isAlphaOrNumber)
         {
-            // Mapped onto MJDOOM's default bindings: fire = right Ctrl, use = space, strafe = ',' / '.'
+            // Sent as the keys of MJDOOM's default bindings. (fire = right Ctrl, use = space, strafe = `,` / `.`)
             switch (vkCode) {
             case 'F':        key = MJ_KEY_RCTRL; return true;
             case 'E':        key = ' '; return true;
@@ -664,7 +656,7 @@ private:
 
 
 
-// `WH_KEYBOARD` HookProc. (NOT `WH_KEYBOARD_LL`!!)
+// `WH_KEYBOARD` hook procedure on the Notepad++ UI thread. (not the global `WH_KEYBOARD_LL`)
 // https://learn.microsoft.com/ko-kr/windows/win32/winmsg/keyboardproc
 static LRESULT CALLBACK _KeyHookProc(
     const int nCode,
@@ -677,7 +669,7 @@ static LRESULT CALLBACK _KeyHookProc(
         // https://learn.microsoft.com/ko-kr/windows/win32/inputdev/about-keyboard-input#keystroke-message-flags
         const WORD vkCode = LOWORD(wParam);                                 // virtual-key code
         const WORD keyFlags = HIWORD(lParam);
-        const WORD repeatCount = LOWORD(lParam);                            // repeat count, > 0 if several keydown messages was combined into one message
+        const WORD repeatCount = LOWORD(lParam);                            // repeat count, above 1 when several keydowns were combined into one message
         const bool isExtendedKey = (keyFlags & KF_EXTENDED) == KF_EXTENDED; // extended-key flag, 1 if scancode has 0xE0 prefix
         const WORD scanCode = (isExtendedKey)                               // scan code
             ? MAKEWORD(LOBYTE(keyFlags), 0xE0)
@@ -892,35 +884,19 @@ void PluginImpl::COMMAND_StartDOOM()
         LOG_DEBUG("NPPM_SETUNTITLEDNAME failed, tab keeps its default name");
     }
 
-    // `NPPM_GETCURRENTSCINTILLA` - Retrieves the current Scintilla view
+    // `NPPM_GETCURRENTSCINTILLA` gives 0 for the main view, 1 for the second, -1 on error.
     // https://npp-user-manual.org/docs/plugin-communication/#2028-nppm-getcurrentscintilla
-    // 
-    // wParam [in]
-    //    must be zero.
-    // 
-    // lParam [out]
-    //    int pointer to the buffer receiving the current view.
-    //    The returned value can be one of the following:
-    // 	  0          The main view
-    //    1          The second view
-    //    -1         In case of an error
     int currScintillaView{ -1 };
     ::SendMessageW(nppData._nppHandle, NPPM_GETCURRENTSCINTILLA, 0, (LPARAM)&currScintillaView);
     if (currScintillaView == -1) { return; }
     const HWND currScintillaHwnd = (currScintillaView == 0) ? nppData._scintillaMainHandle : nppData._scintillaSecondHandle;
 
-    // https://www.scintilla.org/ScintillaDoc.html#Zooming
-    //const int orgScintillaZoomFactor = static_cast<int>(::SendMessageW(currScintillaHwnd, SCI_GETZOOM, 0, 0));
-    //LOG_DEBUG("orgZoom = %d", orgScintillaZoomFactor);
-    //::SendMessageW(currScintillaHwnd, SCI_SETZOOM, (WPARAM)-10, 0);
-
     s_render_ctx = std::make_unique<RenderContext>();
     s_render_ctx->active_scintilla_hwnd = currScintillaHwnd;
     s_render_ctx->active_scintilla_buffer_id = currScintillaBufferID;
 
-    // The whole frame is rewritten on every tick, so keep it out of the undo history.
-    // Otherwise every `SCI_REPLACETARGETMINIMAL` call piles up in the undo stack for good.
-    // (Undo collection is a document property, so this only affects the DOOM buffer)
+    // Every tick rewrites the whole frame, so undo collection stays off; otherwise each `SCI_REPLACETARGETMINIMAL`
+    // piles up for good. (a document property, so only the DOOM buffer is affected)
     ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_SETUNDOCOLLECTION, FALSE, 0);
     ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_EMPTYUNDOBUFFER, 0, 0);
 
@@ -992,12 +968,10 @@ void PluginImpl::COMMAND_StartDOOM()
             auto pThis = reinterpret_cast<PluginImpl*>(nTimerID);
             static_cast<void>(pThis);
 
-            //LOG_DEBUG("TIMERLOOP ENTER");
             if (s_render_ctx && s_render_ctx->flag_update_frame && !s_render_ctx->fnTick()) {
                 // The engine stopped for good (see `DoomEngine::OnExit`); the next Run DOOM loads a fresh DLL.
                 PluginImpl::COMMAND_StopDOOM();
             }
-            //LOG_DEBUG("TIMERLOOP LEAVE");
         });
 }
 
