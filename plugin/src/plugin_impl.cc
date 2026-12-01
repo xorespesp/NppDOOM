@@ -31,28 +31,46 @@ namespace
 
     enum class RenderMode
     {
-        Ascii,          // the frame as text, glyphs picked from the engine G-buffer
-        AsciiColor,     // `Ascii` text coloured per surface kind. (few style runs)
-        ColorBlock,     // space cells filled with the picture colour
-        SurfaceDebug,   // space cells filled with one colour per G-buffer surface
+        Mono,           // the frame as text in the editor text colour, glyphs picked from the engine G-buffer
+        Highlight,      // `Mono` text with entities coloured by kind and the level in grey tones. (few style runs)
+        TrueColor,      // `Mono` text on black, each glyph inked with the picture colour under it, near surfaces textured
+        Backdrop,       // `TrueColor` text without the texture detail, over dark boxes of the picture colour behind the level
+        SurfaceDebug,   // space cells coloured from the G-buffer, the level as a view-space normal map and the rest by look
     };
 
-    // Block modes paint cells with value-coloured box indicators. Unlike styles, these don't split Scintilla's
-    // text segments, so they add no draw calls.
-    constexpr bool IsBlockMode(const RenderMode mode) { return mode == RenderMode::ColorBlock || mode == RenderMode::SurfaceDebug; }
+    // Block modes paint space cells with value-coloured box indicators instead of drawing text. (the surface debug view)
+    constexpr bool IsBlockMode(const RenderMode mode) { return mode == RenderMode::SurfaceDebug; }
+
+    // Styled modes colour their text through Scintilla styles, which split text segments and so cost a draw call per run.
+    constexpr bool IsStyledMode(const RenderMode mode)
+    {
+        return mode == RenderMode::Highlight || mode == RenderMode::TrueColor || mode == RenderMode::Backdrop;
+    }
+
+    // True colour modes ink each glyph with the picture colour, on black.
+    constexpr bool IsTrueColorMode(const RenderMode mode) { return mode == RenderMode::TrueColor || mode == RenderMode::Backdrop; }
+
+    constexpr RenderMode kDefaultRenderMode{ RenderMode::Backdrop };
 
     const char* RenderModeName(const RenderMode mode)
     {
         switch (mode) {
-        case RenderMode::AsciiColor:   return "ASCII color";
-        case RenderMode::ColorBlock:   return "Color block";
-        case RenderMode::SurfaceDebug: return "Surface debug";
-        default:                       return "ASCII";
+        case RenderMode::Highlight:    return "highlight";
+        case RenderMode::TrueColor:    return "true color";
+        case RenderMode::Backdrop:     return "backdrop";
+        case RenderMode::SurfaceDebug: return "surface debug";
+        case RenderMode::Mono:
+        default:                       return "mono";
         }
     }
 
-    // ASCII colour mode styles, one per `ascii_raster::Look`. Plain text documents only use style 0, so these numbers are free.
+    // Highlight mode styles, one per `ascii_raster::Look`.
+    // Plain text documents only use style 0, so these numbers are free.
     constexpr int kLookStyleBase{ 1 };
+
+    // True colour styles, one per `ascii_raster::CubeColor` index, after Scintilla's predefined styles.
+    constexpr int kTrueStyleBase{ STYLE_LASTPREDEFINED + 1 };
+    static_assert(kTrueStyleBase + ascii_raster::kCubeLevels * ascii_raster::kCubeLevels * ascii_raster::kCubeLevels - 1 <= STYLE_MAX);
 
     // `ascii_raster::kLookColors` are made for dark themes; light ones get a darker version.
     COLORREF AdaptToBackground(const COLORREF color, const bool dark_background)
@@ -63,9 +81,9 @@ namespace
 
     constexpr int kColorLevels{ 6 };            // per channel, 6x6x6 = 216 colours
     constexpr int kFallbackIndicator{ 9 };      // only used when `NPPM_ALLOCATEINDICATOR` fails
-    constexpr int kStatsLogInterval{ 70 };      // frames, about 2 seconds
+    constexpr double kStatsIntervalMs{ 1000.0 }; // how often render stats reach the log and the status bar
 
-    // ASCII mode tuning
+    // Text conversion tuning
     constexpr double kGamma{ 0.6 };             // global contrast curve, lifts DOOM's dark scenes
     constexpr float kTextureMix{ 0.3f };        // share of texture brightness in wall and flat tones
 
@@ -120,11 +138,12 @@ namespace
         bool dark_background{ false };
         ascii_raster::ToneLut gamma_lut{ ascii_raster::MakeGammaLut(kGamma) };
         ascii_raster::GrayImage gray_frame;             // luma of the current frame
-        std::vector<uint32_t> cell_pixels;              // average BGRA per cell, for the block modes
-        std::vector<uint32_t> cell_values;              // indicator value per cell, for the block modes
-        bool styles_dark{ false };                      // `dark_background` the colour styles were made for
-        std::vector<char> style_bytes;                  // style of every document byte, for the ASCII colour mode
-        std::vector<ascii_raster::Look> cell_looks;     // look of each cell, for the ASCII colour mode
+        std::vector<uint32_t> cell_pixels;              // average BGRA per cell, for the surface debug view and the true colour modes
+        std::vector<uint32_t> cell_values;              // indicator value per cell, for the surface debug view and the backdrop
+        bool highlight_styles_dark{ false };            // `dark_background` the highlight styles were made for
+        std::vector<char> style_bytes;                  // style of every document byte, for the styled modes
+        std::vector<ascii_raster::Look> cell_looks;     // look of each cell, for the highlight and backdrop modes
+        std::vector<uint8_t> cube_bytes;                // `ascii_raster::CubeColor` index of every document byte, for the true colour modes
 
         std::atomic_bool flag_update_frame{ false };
 
@@ -139,14 +158,20 @@ namespace
         mj_post_key_fn fnPostKey{ nullptr };
         std::string exit_message;                       // why the engine stopped, from `on_exit`
 
-        RenderMode render_mode{ RenderMode::Ascii };
-        RenderMode mode_before_debug{ RenderMode::Ascii };   // mode to return to when the surface debug view closes
+        RenderMode render_mode{ RenderMode::Mono };          // mode the view is set up for, plain text until the first frame
+        RenderMode chosen_mode{ kDefaultRenderMode };        // mode picked with the keys, set up by the next frame
+        RenderMode mode_before_debug{ kDefaultRenderMode };  // mode to return to when the surface debug view closes
+        bool block_view_applied{ false };
+        bool doom_view_applied{ false };
+        bool saved_caret_line_set{ false };
         SciFnDirect sci_fn{ nullptr };
         sptr_t sci_ptr{ 0 };
-        bool block_view_applied{ false };
         sptr_t saved_layout_cache{ 0 };
+        sptr_t saved_indentation_guides{ 0 };
+        sptr_t saved_caret_line_back{ 0 };
         FrameStats stats;
         double last_frame_ms{ 0 };
+        std::string render_stats;                       // latest stats line for the status bar
 
         // Direct call into the Scintilla view, skipping the window message dispatch.
         sptr_t Sci(const unsigned int msg, const uptr_t wParam = 0, const sptr_t lParam = 0) const
@@ -258,7 +283,7 @@ namespace
         }
 
         // Styles are per view and other documents' lexers redefine them, so this runs again on resume.
-        void ApplyColorStyles()
+        void ApplyHighlightStyles()
         {
             std::array<char, 256> font{};
             Sci(SCI_STYLEGETFONT, STYLE_DEFAULT, reinterpret_cast<sptr_t>(font.data()));
@@ -272,23 +297,80 @@ namespace
                 Sci(SCI_STYLESETFORE, style, static_cast<sptr_t>(fore));
             };
             const COLORREF back_rgb = static_cast<COLORREF>(back), plain_rgb = static_cast<COLORREF>(plain);
-            const auto blend = [&](const float tone) {
+            // From the background toward the look's colour, so a stronger tone stands out more on light and dark themes alike.
+            const auto blend = [&](const COLORREF to_rgb, const float tone) {
                 const auto mix = [tone](const BYTE from, const BYTE to) {
                     return static_cast<BYTE>(static_cast<float>(from) + (static_cast<float>(to) - static_cast<float>(from)) * tone + 0.5f);
                 };
-                return RGB(mix(GetRValue(back_rgb), GetRValue(plain_rgb)), mix(GetGValue(back_rgb), GetGValue(plain_rgb)),
-                    mix(GetBValue(back_rgb), GetBValue(plain_rgb)));
+                return RGB(mix(GetRValue(back_rgb), GetRValue(to_rgb)), mix(GetGValue(back_rgb), GetGValue(to_rgb)),
+                    mix(GetBValue(back_rgb), GetBValue(to_rgb)));
             };
             for (size_t i = 0; i < ascii_raster::kLookColors.size(); ++i) {
                 const uint32_t rgb = ascii_raster::kLookColors[i];
-                define(kLookStyleBase + static_cast<int>(i), rgb
-                    ? AdaptToBackground(RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF), dark_background)
-                    : blend(ascii_raster::kLookTones[i]));
+                const COLORREF base = rgb ? AdaptToBackground(RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF), dark_background) : plain_rgb;
+                define(kLookStyleBase + static_cast<int>(i), blend(base, ascii_raster::kLookTones[i]));
             }
-            styles_dark = dark_background;
+            highlight_styles_dark = dark_background;
         }
 
-        // Back to style 0 everywhere, when leaving ASCII colour mode.
+        // Black like a terminal in any theme, with the line ends filled so whole rows stay black.
+        void ApplyTrueColorStyles()
+        {
+            std::array<char, 256> font{};
+            Sci(SCI_STYLEGETFONT, STYLE_DEFAULT, reinterpret_cast<sptr_t>(font.data()));
+            const sptr_t size = Sci(SCI_STYLEGETSIZEFRACTIONAL, STYLE_DEFAULT);
+            constexpr int levels = ascii_raster::kCubeLevels;
+            for (int r = 0; r < levels; ++r) {
+                for (int g = 0; g < levels; ++g) {
+                    for (int b = 0; b < levels; ++b) {
+                        const int style = kTrueStyleBase + ascii_raster::CubeColor{ r, g, b }.Index();
+                        const auto channel = [](const int level) { return static_cast<BYTE>(level * 255 / (levels - 1)); };
+                        Sci(SCI_STYLESETFONT, static_cast<uptr_t>(style), reinterpret_cast<sptr_t>(font.data()));
+                        Sci(SCI_STYLESETSIZEFRACTIONAL, static_cast<uptr_t>(style), size);
+                        Sci(SCI_STYLESETBACK, static_cast<uptr_t>(style), static_cast<sptr_t>(RGB(0, 0, 0)));
+                        Sci(SCI_STYLESETFORE, static_cast<uptr_t>(style), static_cast<sptr_t>(RGB(channel(r), channel(g), channel(b))));
+                        Sci(SCI_STYLESETEOLFILLED, static_cast<uptr_t>(style), TRUE);
+                    }
+                }
+            }
+        }
+
+        // Turns off editor decorations that would show over the frame, only while DOOM is on screen. (view settings, shared with other documents)
+        // Indentation guides draw dotted lines in the leading blanks of rows.
+        // The current line highlight wins over style backgrounds, so it would lay a band over the black of the true colour modes.
+        void ApplyDoomViewSettings()
+        {
+            if (doom_view_applied) { return; }
+            saved_indentation_guides = Sci(SCI_GETINDENTATIONGUIDES);
+            Sci(SCI_SETINDENTATIONGUIDES, SC_IV_NONE);
+            // The highlight shows exactly when its element colour is set.
+            saved_caret_line_set = Sci(SCI_GETELEMENTISSET, SC_ELEMENT_CARET_LINE_BACK) != 0;
+            saved_caret_line_back = Sci(SCI_GETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK);
+            Sci(SCI_RESETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK);
+            doom_view_applied = true;
+        }
+
+        void RestoreDoomViewSettings()
+        {
+            if (!doom_view_applied) { return; }
+            Sci(SCI_SETINDENTATIONGUIDES, static_cast<uptr_t>(saved_indentation_guides));
+            if (saved_caret_line_set) {
+                Sci(SCI_SETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK, saved_caret_line_back);
+            }
+            doom_view_applied = false;
+        }
+
+        // The block indicator as an opaque box under the text, for the backdrop mode.
+        void ApplyBackdropSettings()
+        {
+            Sci(SCI_INDICSETSTYLE, static_cast<uptr_t>(s_block_indicator), INDIC_FULLBOX);
+            Sci(SCI_INDICSETFLAGS, static_cast<uptr_t>(s_block_indicator), SC_INDICFLAG_VALUEFORE);
+            Sci(SCI_INDICSETALPHA, static_cast<uptr_t>(s_block_indicator), SC_ALPHA_OPAQUE);
+            Sci(SCI_INDICSETOUTLINEALPHA, static_cast<uptr_t>(s_block_indicator), SC_ALPHA_OPAQUE);
+            Sci(SCI_INDICSETUNDER, static_cast<uptr_t>(s_block_indicator), TRUE);
+        }
+
+        // Back to style 0 everywhere, when leaving a styled mode.
         void ClearStyles()
         {
             style_bytes.assign(static_cast<size_t>(Sci(SCI_GETLENGTH)), 0);
@@ -302,8 +384,12 @@ namespace
             const RenderMode old_mode = render_mode;
             render_mode = mode;
 
-            if (old_mode == RenderMode::AsciiColor) {
+            if (IsStyledMode(old_mode)) {
                 ClearStyles();
+            }
+            if (old_mode == RenderMode::Backdrop) {
+                Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
+                Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
             }
             if (IsBlockMode(mode) && !IsBlockMode(old_mode)) {
                 FillTextCells(' ');
@@ -318,39 +404,56 @@ namespace
                 Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
                 RestoreViewSettings();
             }
-            if (mode == RenderMode::AsciiColor) {
-                ApplyColorStyles();
+            if (mode == RenderMode::Highlight) {
+                ApplyHighlightStyles();
+            }
+            else if (IsTrueColorMode(mode)) {
+                ApplyTrueColorStyles();
+            }
+            if (mode == RenderMode::Backdrop) {
+                ApplyBackdropSettings();
             }
             stats = {};
             LOG_DEBUG("----- RENDER MODE: %s", RenderModeName(mode));
+        }
+
+        // Takes effect on the next frame, which switches the view over inside its redraw lock.
+        void PickRenderMode(const RenderMode mode)
+        {
+            chosen_mode = mode;
+            render_stats.clear();
             ShowRenderMode();
         }
 
         // The debug view counts as the mode it was opened from.
         void NextRenderMode()
         {
-            const RenderMode base = (render_mode == RenderMode::SurfaceDebug) ? mode_before_debug : render_mode;
-            SwitchRenderMode(
-                (base == RenderMode::Ascii) ? RenderMode::AsciiColor :
-                (base == RenderMode::AsciiColor) ? RenderMode::ColorBlock :
-                RenderMode::Ascii);
+            const RenderMode base = (chosen_mode == RenderMode::SurfaceDebug) ? mode_before_debug : chosen_mode;
+            PickRenderMode(
+                (base == RenderMode::Mono) ? RenderMode::Highlight :
+                (base == RenderMode::Highlight) ? RenderMode::TrueColor :
+                (base == RenderMode::TrueColor) ? RenderMode::Backdrop :
+                RenderMode::Mono);
         }
 
         void ToggleSurfaceDebug()
         {
-            if (render_mode == RenderMode::SurfaceDebug) {
-                SwitchRenderMode(mode_before_debug);
+            if (chosen_mode == RenderMode::SurfaceDebug) {
+                PickRenderMode(mode_before_debug);
             }
             else {
-                mode_before_debug = render_mode;
-                SwitchRenderMode(RenderMode::SurfaceDebug);
+                mode_before_debug = chosen_mode;
+                PickRenderMode(RenderMode::SurfaceDebug);
             }
         }
 
-        // Shows the mode in the status bar's language field, which Notepad++ overwrites on every buffer switch.
+        // Shows the mode and the latest render stats in the status bar's language field.
+        // Notepad++ overwrites that field on every buffer switch, so resuming shows it again.
         void ShowRenderMode() const
         {
-            const std::wstring text = utils::string::c_wformat(L"%ls: %hs", PluginImpl::kPluginName.data(), RenderModeName(render_mode));
+            const std::wstring text = render_stats.empty()
+                ? utils::string::c_wformat(L"%ls: %hs", PluginImpl::kPluginName.data(), RenderModeName(chosen_mode))
+                : utils::string::c_wformat(L"%ls: %hs | %hs", PluginImpl::kPluginName.data(), RenderModeName(chosen_mode), render_stats.c_str());
             ::SendMessageW(PluginImpl::instance().getNppData()._nppHandle, NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(text.c_str()));
         }
 
@@ -401,9 +504,12 @@ public:
         const double t_begin = QpcNowMs();
         ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, FALSE, 0);
         ctx.EnsureGrid();
+        if (ctx.chosen_mode != ctx.render_mode) {
+            ctx.SwitchRenderMode(ctx.chosen_mode);
+        }
         const double t_converted = IsBlockMode(ctx.render_mode)
             ? _drawColorCells(frame)
-            : _drawAscii(frame);
+            : _drawText(frame);
         const double t_sci = QpcNowMs();
         ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, TRUE, 0);
         ::InvalidateRect(ctx.active_scintilla_hwnd, NULL, FALSE);
@@ -428,18 +534,31 @@ public:
     }
 
 private:
-    // Returns the time point (ms) at which the frame conversion finished and Scintilla work begins.
-    static double _drawAscii(const mj_frame_t& frame)
+    // Draws the frame in a text mode and returns the time (ms) its own work ended and its Scintilla calls began.
+    // Everything a mode computes from the frame runs before that point, so the stats keep the two apart.
+    static double _drawText(const mj_frame_t& frame)
     {
         auto& ctx = *s_render_ctx;
+        const RenderMode mode = ctx.render_mode;
 
         ascii_raster::ToGray(frame.rgb, frame.width, frame.height, ctx.gray_frame);
         const ascii_raster::TextGrid grid{ ctx.cols, ctx.rows, ctx.stride, ctx.text_frame_buffer.data() };
         ascii_raster::EngineOptions opt;
-        opt.dark_background = ctx.dark_background;
+        opt.dark_background = ctx.dark_background || IsTrueColorMode(mode);   // true colour draws on black
+        opt.texture_detail = mode == RenderMode::TrueColor;
         opt.tone = &ctx.gamma_lut;
         opt.texture_mix = kTextureMix;
-        ascii_raster::FromGBuffer(ctx.gray_frame, ascii_raster::FrameGBuffer(frame), grid, opt);
+        const bool needs_looks = mode == RenderMode::Highlight || mode == RenderMode::Backdrop;
+        ascii_raster::FromGBuffer(ctx.gray_frame, ascii_raster::FrameGBuffer(frame), grid, opt, needs_looks ? &ctx.cell_looks : nullptr);
+        if (mode == RenderMode::Highlight) {
+            _buildHighlightStyles();
+        }
+        else if (IsTrueColorMode(mode)) {
+            _buildTrueColorStyles(frame);
+        }
+        if (mode == RenderMode::Backdrop) {
+            _buildBackdrop();
+        }
         const double t_converted = QpcNowMs();
 
         {
@@ -454,41 +573,100 @@ private:
             const int newVLine = (int)::SendMessageW(ctx.active_scintilla_hwnd, SCI_GETFIRSTVISIBLELINE, 0, 0);
             ::SendMessageW(ctx.active_scintilla_hwnd, SCI_LINESCROLL, 0, orgVLine - newVLine);
         }
-        if (ctx.render_mode == RenderMode::AsciiColor) {
-            _styleCells(frame);
+        if (IsStyledMode(mode)) {
+            if (mode == RenderMode::Highlight && ctx.highlight_styles_dark != ctx.dark_background) {
+                ctx.ApplyHighlightStyles();
+            }
+            // One call styles the whole document; draw cost scales with the number of style runs.
+            ctx.Sci(SCI_STARTSTYLING, 0, 0);
+            ctx.Sci(SCI_SETSTYLINGEX, ctx.style_bytes.size(), reinterpret_cast<sptr_t>(ctx.style_bytes.data()));
+            ctx.stats.sci_calls += 2;
+        }
+        if (mode == RenderMode::Backdrop) {
+            _fillBackdrop();
         }
         return t_converted;
     }
 
-    // One style per cell via a single `SCI_SETSTYLINGEX`; draw cost scales with the number of style runs.
-    static void _styleCells(const mj_frame_t& frame)
+    // Style of every document byte from the look of its cell.
+    static void _buildHighlightStyles()
     {
         auto& ctx = *s_render_ctx;
-        if (ctx.styles_dark != ctx.dark_background) {
-            ctx.ApplyColorStyles();
-        }
-
         ctx.style_bytes.assign(ctx.text_frame_buffer.size(), 0);   // '\n' keeps style 0
-        ascii_raster::CellLooks(ascii_raster::FrameGBuffer(frame), ctx.cols, ctx.rows, ctx.cell_looks);
         for (int y = 0; y < ctx.rows; ++y) {
+            char* row = &ctx.style_bytes[static_cast<size_t>(y) * ctx.stride];
             for (int x = 0; x < ctx.cols; ++x) {
                 const int look = static_cast<int>(ctx.cell_looks[static_cast<size_t>(y) * ctx.cols + x]);
-                ctx.style_bytes[static_cast<size_t>(y) * ctx.stride + x] = static_cast<char>(kLookStyleBase + look);
-            }
-        }
-
-        for (int y = 0; y < ctx.rows; ++y) {
-            const char* row = &ctx.style_bytes[static_cast<size_t>(y) * ctx.stride];
-            for (int x = 0; x < ctx.cols; ++x) {
+                row[x] = static_cast<char>(kLookStyleBase + look);
                 if (x == 0 || row[x] != row[x - 1]) { ctx.stats.runs++; }
             }
         }
-        ctx.Sci(SCI_STARTSTYLING, 0, 0);
-        ctx.Sci(SCI_SETSTYLINGEX, ctx.style_bytes.size(), reinterpret_cast<sptr_t>(ctx.style_bytes.data()));
-        ctx.stats.sci_calls += 2;
     }
 
-    // Paints one colour per cell for the block modes.
+    // Style of every document byte from the picture colour of its cell.
+    static void _buildTrueColorStyles(const mj_frame_t& frame)
+    {
+        auto& ctx = *s_render_ctx;
+        ctx.cell_pixels.resize(static_cast<size_t>(ctx.cols) * static_cast<size_t>(ctx.rows));
+        ascii_raster::ResizeArea(
+            reinterpret_cast<const uint8_t*>(frame.rgb), frame.width, frame.height, 4,
+            ctx.cols, ctx.rows, reinterpret_cast<uint8_t*>(ctx.cell_pixels.data()));
+        const ascii_raster::TextGrid grid{ ctx.cols, ctx.rows, ctx.stride, ctx.text_frame_buffer.data() };
+        ascii_raster::TrueColorRuns(grid, ctx.cell_pixels.data(), ctx.cube_bytes);
+
+        ctx.style_bytes.resize(ctx.cube_bytes.size());
+        for (size_t i = 0; i < ctx.cube_bytes.size(); ++i) {
+            ctx.style_bytes[i] = static_cast<char>(kTrueStyleBase + ctx.cube_bytes[i]);
+            if (i == 0 || ctx.cube_bytes[i] != ctx.cube_bytes[i - 1]) { ctx.stats.runs++; }
+        }
+    }
+
+    // Indicator value of the dark picture colour behind the level per cell, 0 for cells left black.
+    // Needs `cell_pixels` from `_buildTrueColorStyles`.
+    static void _buildBackdrop()
+    {
+        auto& ctx = *s_render_ctx;
+        ctx.cell_values.resize(ctx.cell_looks.size());
+        for (size_t i = 0; i < ctx.cell_values.size(); ++i) {
+            uint32_t bgr = 0;
+            ctx.cell_values[i] = ascii_raster::BackdropColor(ctx.cell_looks[i], ctx.cell_pixels[i], bgr) ? (SC_INDICVALUEBIT | bgr) : 0;
+        }
+    }
+
+    // Boxes `cell_values` under the text, one indicator run per colour.
+    // Replacing the text drops the boxes in the replaced range, so all of them are filled again every frame.
+    static void _fillBackdrop()
+    {
+        auto& ctx = *s_render_ctx;
+        // Each fill would raise `SCN_MODIFIED` to Notepad++, so mask indicator changes out while filling.
+        const sptr_t org_event_mask = ctx.Sci(SCI_GETMODEVENTMASK);
+        ctx.Sci(SCI_SETMODEVENTMASK, static_cast<uptr_t>(org_event_mask & ~static_cast<sptr_t>(SC_MOD_CHANGEINDICATOR)));
+        ctx.Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
+        ctx.Sci(SCI_INDICATORCLEARRANGE, 0, ctx.Sci(SCI_GETLENGTH));
+        uint32_t current_value = 0;
+        for (int y = 0; y < ctx.rows; ++y) {
+            const uint32_t* values = &ctx.cell_values[static_cast<size_t>(y) * static_cast<size_t>(ctx.cols)];
+            const sptr_t row_pos = static_cast<sptr_t>(y) * ctx.stride;
+            int run_begin = 0;
+            for (int x = 1; x <= ctx.cols; ++x) {
+                const uint32_t run_value = values[run_begin];
+                if (x < ctx.cols && values[x] == run_value) { continue; }
+                if (run_value != 0) {
+                    if (run_value != current_value) {
+                        ctx.Sci(SCI_SETINDICATORVALUE, run_value);
+                        current_value = run_value;
+                        ctx.stats.sci_calls++;
+                    }
+                    ctx.Sci(SCI_INDICATORFILLRANGE, static_cast<uptr_t>(row_pos + run_begin), x - run_begin);
+                    ctx.stats.sci_calls++;
+                }
+                run_begin = x;
+            }
+        }
+        ctx.Sci(SCI_SETMODEVENTMASK, static_cast<uptr_t>(org_event_mask));
+    }
+
+    // Paints one colour per cell for the surface debug view.
     static double _drawColorCells(const mj_frame_t& frame)
     {
         auto& ctx = *s_render_ctx;
@@ -501,25 +679,18 @@ private:
             ctx.cols, ctx.rows, reinterpret_cast<uint8_t*>(ctx.cell_pixels.data()));
 
         ctx.cell_values.resize(cell_count);
-        if (ctx.render_mode == RenderMode::SurfaceDebug) {
-            const ascii_raster::GBufferView gb = ascii_raster::FrameGBuffer(frame);
-            for (int y = 0; y < ctx.rows; ++y) {
-                int y0 = 0, y1 = 0;
-                ascii_raster::CellSpan(y, ctx.rows, gb.height, y0, y1);
-                for (int x = 0; x < ctx.cols; ++x) {
-                    int x0 = 0, x1 = 0;
-                    ascii_raster::CellSpan(x, ctx.cols, gb.width, x0, x1);
-                    const size_t i = static_cast<size_t>(y) * ctx.cols + x;
-                    uint32_t color = 0;
-                    ctx.cell_values[i] = ascii_raster::DebugCellColor(gb, x0, x1, y0, y1, color)
-                        ? (SC_INDICVALUEBIT | color)
-                        : QuantizeToIndicatorValue(ctx.cell_pixels[i]);          // 2D parts show their picture colour
-                }
-            }
-        }
-        else {
-            for (size_t i = 0; i < cell_count; ++i) {
-                ctx.cell_values[i] = QuantizeToIndicatorValue(ctx.cell_pixels[i]);
+        const ascii_raster::GBufferView gb = ascii_raster::FrameGBuffer(frame);
+        for (int y = 0; y < ctx.rows; ++y) {
+            int y0 = 0, y1 = 0;
+            ascii_raster::CellSpan(y, ctx.rows, gb.height, y0, y1);
+            for (int x = 0; x < ctx.cols; ++x) {
+                int x0 = 0, x1 = 0;
+                ascii_raster::CellSpan(x, ctx.cols, gb.width, x0, x1);
+                const size_t i = static_cast<size_t>(y) * ctx.cols + x;
+                uint32_t color = 0;
+                ctx.cell_values[i] = ascii_raster::DebugCellColor(gb, x0, x1, y0, y1, color)
+                    ? (SC_INDICVALUEBIT | color)
+                    : QuantizeToIndicatorValue(ctx.cell_pixels[i]);          // 2D parts show their picture colour
             }
         }
         const double t_converted = QpcNowMs();
@@ -579,19 +750,24 @@ private:
         st.convert_ms += t_converted - t_begin;
         st.sci_ms += t_sci - t_converted;
         st.paint_ms += t_end - t_sci;
-        if (++st.frames < kStatsLogInterval) { return; }
+        st.frames++;
+        if (st.interval_ms < kStatsIntervalMs) { return; }
 
         const double n = static_cast<double>(st.frames);
+        const double fps = (st.intervals > 0) ? 1000.0 * st.intervals / st.interval_ms : 0.0;
+        ctx.render_stats = utils::string::c_format("%dx%d %.0ffps | conv %.1f sci %.1f draw %.1f ms"
+            , ctx.cols, ctx.rows, fps, st.convert_ms / n, st.sci_ms / n, st.paint_ms / n);
         LOG_DEBUG("[%s] %dx%d | %.1f fps | convert %.2f ms | scintilla %.2f ms (calls %lld, runs %lld) | paint %.2f ms"
             , RenderModeName(ctx.render_mode)
             , ctx.cols, ctx.rows
-            , (st.intervals > 0) ? 1000.0 * st.intervals / st.interval_ms : 0.0
+            , fps
             , st.convert_ms / n
             , st.sci_ms / n
             , static_cast<long long>(st.sci_calls / st.frames)
             , static_cast<long long>(st.runs / st.frames)
             , st.paint_ms / n
         );
+        ctx.ShowRenderMode();
         st = {};
     }
 
@@ -813,11 +989,24 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
                         s_render_ctx->RestoreViewSettings();
                     }
                 }
-                else if (bNewState && s_render_ctx->render_mode == RenderMode::AsciiColor) {
-                    s_render_ctx->ApplyColorStyles();
+                else if (bNewState && s_render_ctx->render_mode == RenderMode::Highlight) {
+                    s_render_ctx->ApplyHighlightStyles();
+                }
+                else if (bNewState && IsTrueColorMode(s_render_ctx->render_mode)) {
+                    s_render_ctx->ApplyTrueColorStyles();
+                    if (s_render_ctx->render_mode == RenderMode::Backdrop) {
+                        s_render_ctx->ApplyBackdropSettings();
+                    }
                 }
                 if (bNewState) {
+                    s_render_ctx->ApplyDoomViewSettings();
+                    s_render_ctx->stats = {};
+                    s_render_ctx->render_stats.clear();     // numbers from before the pause
+                    s_render_ctx->last_frame_ms = 0;        // so the pause doesn't count as a frame interval
                     s_render_ctx->ShowRenderMode();
+                }
+                else {
+                    s_render_ctx->RestoreDoomViewSettings();
                 }
             }
         }
@@ -917,9 +1106,7 @@ void PluginImpl::COMMAND_StartDOOM()
     }
 
     s_render_ctx->EnsureGrid(); // fits the grid to the view and writes a blank frame
-    if (IsBlockMode(s_render_ctx->render_mode)) {
-        s_render_ctx->ApplyBlockViewSettings();
-    }
+    s_render_ctx->ApplyDoomViewSettings();
 
     float widthRatio, heightRatio;
     scintilla_utils::GetFontAspectRatio(
@@ -989,6 +1176,7 @@ void PluginImpl::COMMAND_StopDOOM()
     s_render_ctx->flag_update_frame = false;
     ::KillTimer(pluginInst.getNppData()._nppHandle, reinterpret_cast<UINT_PTR>(&pluginInst));
     s_render_ctx->RestoreViewSettings();
+    s_render_ctx->RestoreDoomViewSettings();
     s_render_ctx->RestoreStatusBar();
     s_render_ctx.reset();
 }

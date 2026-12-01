@@ -9,7 +9,8 @@
 
 #include "../../engine/src/mjdoom/mjdoom.h"
 
-// Turns engine frames into text for the ASCII modes. Plain C++, since a 320x200 frame needs no image library.
+// Turns engine frames into ASCII text for every text render mode.
+// Plain C++, since a 320x200 frame needs no image library.
 namespace ascii_raster
 {
     struct GrayImage final
@@ -155,9 +156,10 @@ namespace ascii_raster
 
     struct EngineOptions final
     {
-        bool dark_background{ true };
         const ToneLut* tone{ nullptr };     // curve applied to the picture brightness
         float texture_mix{ 0.3f };          // how much wall/flat texture brightness leaks into the light tone
+        bool dark_background{ true };
+        bool texture_detail{ false };       // visible level fills follow the picture brightness, see `kTextureRamp`
     };
 
     // What a cell shows. Picks its glyph and colour.
@@ -168,14 +170,20 @@ namespace ascii_raster
         Floor,
         Ceiling,
         Sky,
-        HeldWeapon,     // the player's own weapon
+        HeldLight,      // fist, pistol or chainsaw in hand
+        HeldMedium,     // shotgun or chaingun in hand
+        HeldHeavy,      // super shotgun, rocket launcher or plasma rifle in hand
+        HeldSuper,      // BFG9000 in hand
         Usable,         // wall of a line with an action: door, switch, lift
         Exit,           // wall of a level exit line
         Monster,        // first sprite look, see `IsSprite`
         Projectile,
         Health,
         Armor,
-        Weapon,         // weapon to pick up
+        WeaponMelee,    // chainsaw to pick up
+        WeaponMedium,   // shotgun or chaingun to pick up
+        WeaponHeavy,    // super shotgun, rocket launcher or plasma rifle to pick up
+        WeaponSuper,    // BFG9000 to pick up
         Ammo,
         KeyBlue,
         KeyYellow,
@@ -188,6 +196,7 @@ namespace ascii_raster
     };
 
     constexpr bool IsSprite(const Look look) { return look >= Look::Monster && look < Look::Count; }
+    constexpr bool IsHeldWeapon(const Look look) { return look >= Look::HeldLight && look <= Look::HeldSuper; }
 
     // Glyph of the looks drawn with a single glyph, 0 for the ramp-drawn ones.
     constexpr auto kLookGlyphs = std::to_array<char>({
@@ -196,14 +205,20 @@ namespace ascii_raster
         0,      // Floor
         0,      // Ceiling
         ' ',    // Sky
-        0,      // HeldWeapon
+        0,      // HeldLight
+        0,      // HeldMedium
+        0,      // HeldHeavy
+        0,      // HeldSuper
         '#',    // Usable
         '>',    // Exit
         0,      // Monster
         '*',    // Projectile
         '+',    // Health
         '[',    // Armor
-        ')',    // Weapon
+        '(',    // WeaponMelee
+        ')',    // WeaponMedium
+        ')',    // WeaponHeavy
+        ')',    // WeaponSuper
         '!',    // Ammo
         '&',    // KeyBlue
         '&',    // KeyYellow
@@ -215,75 +230,90 @@ namespace ascii_raster
     });
     static_assert(kLookGlyphs.size() == static_cast<size_t>(Look::Count));
 
-    // Text colour per look in the ASCII colour mode, 0xRRGGBB for dark themes. (entities that matter in play and the exit; 0 = toned)
+    // Base text colour per look in the highlight mode, 0xRRGGBB for dark themes. (entities that matter in play and the exit; 0 = editor text colour)
     constexpr auto kLookColors = std::to_array<uint32_t>({
         0,          // Overlay
         0,          // Wall
         0,          // Floor
         0,          // Ceiling
         0,          // Sky
-        0,          // HeldWeapon
+        0x505AC8,   // HeldLight: dark blue, as weapons to pick up
+        0x6E64F0,   // HeldMedium: indigo
+        0x9664FF,   // HeldHeavy: blue violet
+        0xC864FF,   // HeldSuper: violet
         0,          // Usable
         0xF05ADC,   // Exit: magenta
         0xFF463C,   // Monster: red
         0xFF8C1E,   // Projectile: orange
         0x5AE66E,   // Health: green
         0x3CC896,   // Armor: teal green
-        0x96E646,   // Weapon: lime
+        0x505AC8,   // WeaponMelee: dark blue, the colder end against red monsters
+        0x6E64F0,   // WeaponMedium: indigo
+        0x9664FF,   // WeaponHeavy: blue violet
+        0xC864FF,   // WeaponSuper: violet
         0x6EC85A,   // Ammo: green
         0x5A8CFF,   // KeyBlue
         0xFFDC3C,   // KeyYellow
         0xFF7878,   // KeyRed: lighter than monsters
-        0xBE82FF,   // Powerup: violet
+        0x5ADCE6,   // Powerup: cyan
         0xD29646,   // Barrel: amber
         0,          // Obstacle
         0,          // Decoration
     });
     static_assert(kLookColors.size() == static_cast<size_t>(Look::Count));
 
-    // Text tone per look in the ASCII colour mode, from the editor background (0) to its text colour (1). (level and decoration; 0 = coloured)
+    // Strength of that colour per look, from the editor background (0) to the full colour (1). (level by depth, weapons by firepower)
     constexpr auto kLookTones = std::to_array<float>({
         1.0f,       // Overlay
         0.75f,      // Wall
         0.55f,      // Floor
         0.35f,      // Ceiling
         0.5f,       // Sky: outlines along the skyline
-        0.5f,       // HeldWeapon
+        0.55f,      // HeldLight
+        0.75f,      // HeldMedium
+        0.9f,       // HeldHeavy
+        1.0f,       // HeldSuper
         1.0f,       // Usable: its glyph tells it apart
-        0,          // Exit
-        0,          // Monster
-        0,          // Projectile
-        0,          // Health
-        0,          // Armor
-        0,          // Weapon
-        0,          // Ammo
-        0,          // KeyBlue
-        0,          // KeyYellow
-        0,          // KeyRed
-        0,          // Powerup
-        0,          // Barrel
+        1.0f,       // Exit
+        1.0f,       // Monster
+        1.0f,       // Projectile
+        1.0f,       // Health
+        1.0f,       // Armor
+        0.55f,      // WeaponMelee
+        0.75f,      // WeaponMedium
+        0.9f,       // WeaponHeavy
+        1.0f,       // WeaponSuper
+        1.0f,       // Ammo
+        1.0f,       // KeyBlue
+        1.0f,       // KeyYellow
+        1.0f,       // KeyRed
+        1.0f,       // Powerup
+        1.0f,       // Barrel
         0.5f,       // Obstacle
         0.4f,       // Decoration
     });
     static_assert(kLookTones.size() == static_cast<size_t>(Look::Count));
     static_assert([] {
-        for (size_t i = 0; i < kLookColors.size(); ++i) {
-            if ((kLookColors[i] != 0) == (kLookTones[i] != 0.0f)) { return false; }
+        for (const float tone : kLookTones) {
+            if (tone <= 0.0f || tone > 1.0f) { return false; }
         }
         return true;
-    }(), "every look needs a colour or a tone, not both");
+    }(), "every look needs a tone in (0, 1]");
 
-    // Glyph ramps of the other looks, from no ink to the most ink. No glyph is shared between looks, except in 2D parts.
+    // Glyph ramps of the remaining looks, from no ink to the most ink.
+    // Outside 2D parts no glyph repeats across kinds, except in `kTextureRamp`, which picks level fills by picture detail instead of kind.
     constexpr std::string_view kOverlayRamp{ " .`:_+*?%S#@" };
     constexpr std::string_view kWallRamp{ " '\"" };
     constexpr std::string_view kFloorRamp{ ".," };              // no blank, so walkable floor always shows
     constexpr std::string_view kCeilingRamp{ " `" };
     constexpr std::string_view kHeldWeaponRamp{ " :;" };
+    constexpr std::string_view kTextureRamp{ "`.,':;\"~^" };    // level fills with `EngineOptions::texture_detail`, no blank
+    constexpr float kTextureCurve{ 0.75f };                     // power on the toned brightness, so midtones reach the denser glyphs
     constexpr std::string_view kMonsterRamp{ "xXHM@" };
 
     constexpr float kSpriteCover{ 0.25f };                      // share of a cell a sprite needs to claim it
 
-    // Doom's own numbering in `mj_thing_t` and `mj_line_t`. (vanilla values from info.h, p_mobj.h, doomdata.h)
+    // Doom's own numbering in `mj_thing_t`, `mj_line_t` and the held weapon surface index. (vanilla values from info.h, p_mobj.h, doomdata.h, doomdef.h)
     namespace doom
     {
         constexpr uint32_t MF_SPECIAL{ 0x1 }, MF_SOLID{ 0x2 }, MF_SHOOTABLE{ 0x4 }, MF_MISSILE{ 0x10000 }, MF_NOBLOOD{ 0x80000 }, MF_CORPSE{ 0x100000 };
@@ -292,6 +322,8 @@ namespace ascii_raster
             SPR_BSKU{ 65 }, SPR_RSKU{ 66 }, SPR_YSKU{ 67 }, SPR_STIM{ 68 }, SPR_MEDI{ 69 }, SPR_CLIP{ 78 }, SPR_AMMO{ 79 }, SPR_ROCK{ 80 },
             SPR_BROK{ 81 }, SPR_CELL{ 82 }, SPR_CELP{ 83 }, SPR_SHEL{ 84 }, SPR_SBOX{ 85 }, SPR_BPAK{ 86 }, SPR_BFUG{ 87 }, SPR_MGUN{ 88 },
             SPR_CSAW{ 89 }, SPR_LAUN{ 90 }, SPR_PLAS{ 91 }, SPR_SHOT{ 92 }, SPR_SGN2{ 93 };
+        constexpr uint16_t wp_fist{ 0 }, wp_pistol{ 1 }, wp_shotgun{ 2 }, wp_chaingun{ 3 }, wp_missile{ 4 }, wp_plasma{ 5 }, wp_bfg{ 6 },
+            wp_chainsaw{ 7 }, wp_supershotgun{ 8 };
 
         // Line specials that end the level. (switch 11, 51; walk-over 52, 124)
         constexpr bool IsExitSpecial(const uint16_t special) { return special == 11 || special == 51 || special == 52 || special == 124; }
@@ -308,8 +340,14 @@ namespace ascii_raster
                 return Look::Health;
             case SPR_ARM1: case SPR_ARM2: case SPR_BON2:
                 return Look::Armor;
-            case SPR_SHOT: case SPR_SGN2: case SPR_MGUN: case SPR_LAUN: case SPR_PLAS: case SPR_BFUG: case SPR_CSAW:
-                return Look::Weapon;
+            case SPR_CSAW:
+                return Look::WeaponMelee;
+            case SPR_SHOT: case SPR_MGUN:
+                return Look::WeaponMedium;
+            case SPR_SGN2: case SPR_LAUN: case SPR_PLAS:
+                return Look::WeaponHeavy;
+            case SPR_BFUG:
+                return Look::WeaponSuper;
             case SPR_CLIP: case SPR_AMMO: case SPR_SHEL: case SPR_SBOX: case SPR_ROCK: case SPR_BROK: case SPR_CELL: case SPR_CELP: case SPR_BPAK:
                 return Look::Ammo;
             case SPR_BKEY: case SPR_BSKU:
@@ -325,6 +363,22 @@ namespace ascii_raster
         if (thing.flags & MF_CORPSE) { return Look::Decoration; }
         if (thing.flags & MF_SHOOTABLE) { return (thing.flags & MF_NOBLOOD) ? Look::Barrel : Look::Monster; }
         return (thing.flags & MF_SOLID) ? Look::Obstacle : Look::Decoration;
+    }
+
+    // `weapon` is a `weapontype_t`, ranked by firepower like the weapons to pick up.
+    inline Look HeldLook(const unsigned weapon)
+    {
+        using namespace doom;
+        switch (weapon) {
+        case wp_shotgun: case wp_chaingun:
+            return Look::HeldMedium;
+        case wp_supershotgun: case wp_missile: case wp_plasma:
+            return Look::HeldHeavy;
+        case wp_bfg:
+            return Look::HeldSuper;
+        default:
+            return Look::HeldLight;
+        }
     }
 
     inline Look LineLook(const mj_line_t& line)
@@ -344,7 +398,7 @@ namespace ascii_raster
         case MJ_SURFACE_CEILING: return Look::Ceiling;
         case MJ_SURFACE_SKY:     return Look::Sky;
         case MJ_SURFACE_THING:   return (gb.things && index < static_cast<unsigned>(gb.thing_count)) ? ThingLook(gb.things[index]) : Look::Decoration;
-        case MJ_SURFACE_WEAPON:  return Look::HeldWeapon;
+        case MJ_SURFACE_WEAPON:  return HeldLook(index);
         default:                 return Look::Overlay;
         }
     }
@@ -471,9 +525,10 @@ namespace ascii_raster
         return glyph;
     }
 
-    // Writes the frame as text.
+    // Writes the frame as text, and the look of every cell into `looks` when given. (row-major, `grid.cols` x `grid.rows`)
     // Sprites fill their cells, the rest gets outlines where surfaces meet and glyphs from its look elsewhere.
-    inline void FromGBuffer(const GrayImage& frame, const GBufferView& gb, const TextGrid& grid, const EngineOptions& opt)
+    inline void FromGBuffer(
+        const GrayImage& frame, const GBufferView& gb, const TextGrid& grid, const EngineOptions& opt, std::vector<Look>* looks = nullptr)
     {
         GrayImage cell_image;   // picture brightness per cell
         ResizeArea(frame, grid.cols, grid.rows, cell_image);
@@ -487,6 +542,10 @@ namespace ascii_raster
                 CellSpan(x, grid.cols, gb.width, x0, x1);
                 cells[static_cast<size_t>(y) * grid.cols + x] = ReadCell(gb, x0, x1, y0, y1);
             }
+        }
+        if (looks) {
+            looks->resize(cells.size());
+            std::transform(cells.begin(), cells.end(), looks->begin(), [](const CellInfo& cell) { return cell.look; });
         }
         const auto is_monster = [&](const int x, const int y) {
             return x >= 0 && y >= 0 && x < grid.cols && y < grid.rows && cells[static_cast<size_t>(y) * grid.cols + x].look == Look::Monster;
@@ -522,7 +581,7 @@ namespace ascii_raster
                     continue;
                 }
                 // Cells next to a monster stay blank, which sets the monster apart from what is behind it.
-                if (look != Look::HeldWeapon && (is_monster(x - 1, y) || is_monster(x + 1, y) || is_monster(x, y - 1) || is_monster(x, y + 1))) {
+                if (!IsHeldWeapon(look) && (is_monster(x - 1, y) || is_monster(x + 1, y) || is_monster(x, y - 1) || is_monster(x, y + 1))) {
                     row[x] = ' ';
                     continue;
                 }
@@ -556,27 +615,17 @@ namespace ascii_raster
                 }
                 else {
                     row[x] = RampGlyph(kHeldWeaponRamp, image, opt.dark_background);
+                    continue;
+                }
+                // Lighting decides whether a level cell shows at all, the picture brightness then its glyph.
+                if (opt.texture_detail && row[x] != ' ') {
+                    row[x] = RampGlyph(kTextureRamp, std::pow(image, kTextureCurve), opt.dark_background);
                 }
             }
         }
     }
 
-    // `CellInfo::look` of every cell, row-major `cols` x `rows`.
-    inline void CellLooks(const GBufferView& gb, const int cols, const int rows, std::vector<Look>& out)
-    {
-        out.resize(static_cast<size_t>(cols) * rows);
-        for (int y = 0; y < rows; ++y) {
-            int y0 = 0, y1 = 0;
-            CellSpan(y, rows, gb.height, y0, y1);
-            for (int x = 0; x < cols; ++x) {
-                int x0 = 0, x1 = 0;
-                CellSpan(x, cols, gb.width, x0, x1);
-                out[static_cast<size_t>(y) * cols + x] = ReadCell(gb, x0, x1, y0, y1).look;
-            }
-        }
-    }
-
-    // Surface debug view colour of one cell as 0xBBGGRR, or `false` for 2D parts. (sprites and action walls by look, the rest as a view-space normal map)
+    // Surface debug view colour of one cell as 0xBBGGRR, or `false` for 2D parts. (walls, floors and ceilings as a view-space normal map, the rest by look)
     inline bool DebugCellColor(const GBufferView& gb, const int x0, const int x1, const int y0, const int y1, uint32_t& bgr)
     {
         const CellInfo cell = ReadCell(gb, x0, x1, y0, y1);
@@ -593,17 +642,87 @@ namespace ascii_raster
             g = 0.5;
             b = 0.5 + 0.5 * std::cos(a);
         }
-        else if (const uint32_t rgb = kLookColors[static_cast<size_t>(cell.look)]; rgb != 0) {
-            r = ((rgb >> 16) & 0xFF) / 255.0;
-            g = ((rgb >> 8) & 0xFF) / 255.0;
-            b = (rgb & 0xFF) / 255.0;
-        }
         else {
-            r = g = b = 0.25 + 0.75 * kLookTones[static_cast<size_t>(cell.look)];
+            // As in the highlight mode, over a dark grey and with white as the editor text colour.
+            const uint32_t rgb = kLookColors[static_cast<size_t>(cell.look)];
+            const double tone = kLookTones[static_cast<size_t>(cell.look)];
+            const auto lift = [tone](const double c) { return 0.25 + (c - 0.25) * tone; };
+            r = lift(rgb ? ((rgb >> 16) & 0xFF) / 255.0 : 1.0);
+            g = lift(rgb ? ((rgb >> 8) & 0xFF) / 255.0 : 1.0);
+            b = lift(rgb ? (rgb & 0xFF) / 255.0 : 1.0);
         }
         const double shade = BoundaryGlyph(gb, x0, x1, y0, y1) ? 0.6 : 1.0;
         const auto channel = [shade](const double c) { return static_cast<uint32_t>(std::clamp(c * shade * 255.0 + 0.5, 0.0, 255.0)); };
         bgr = channel(r) | (channel(g) << 8) | (channel(b) << 16);
+        return true;
+    }
+
+    // --- True colour modes ---
+
+    constexpr int kCubeLevels{ 6 };
+
+    // A colour of the cube the true colour modes ink with, a level in [0, `kCubeLevels`) per channel.
+    struct CubeColor final
+    {
+        int r{ 0 }, g{ 0 }, b{ 0 };
+
+        int Index() const noexcept { return (r * kCubeLevels + g) * kCubeLevels + b; }
+    };
+
+    constexpr double kTrueSaturation{ 1.6 };    // Doom's palette is muted; this brings its reds, browns and greens out
+    constexpr double kTrueMinPeak{ 110.0 };     // floor of the brightest channel, so dark cells still show on black
+    constexpr double kTrueLiftGamma{ 0.45 };    // brightness curve the ink follows
+
+    // Ink of a cell for the true colour modes, from the cell's average picture colour as BGRA.
+    inline CubeColor TrueColorOf(const uint32_t bgra)
+    {
+        static const ToneLut lift = MakeGammaLut(kTrueLiftGamma);
+        const double b0 = bgra & 0xFF, g0 = (bgra >> 8) & 0xFF, r0 = (bgra >> 16) & 0xFF;
+        const double grey = (r0 + g0 + b0) / 3.0;
+        const double r = grey + (r0 - grey) * kTrueSaturation;
+        const double g = grey + (g0 - grey) * kTrueSaturation;
+        const double b = grey + (b0 - grey) * kTrueSaturation;
+        const size_t luma = static_cast<size_t>((r0 * 299.0 + g0 * 587.0 + b0 * 114.0) / 1000.0);
+        const double scale = std::max(static_cast<double>(lift[luma]), kTrueMinPeak) / std::max({ r, g, b, 1.0 });
+        const auto level = [scale](const double c) {
+            return std::clamp(static_cast<int>((std::clamp(c * scale, 0.0, 255.0) * (kCubeLevels - 1) + 127.5) / 255.0), 0, kCubeLevels - 1);
+        };
+        return { level(r), level(g), level(b) };
+    }
+
+    // Cube colour index per byte of `grid` for the true colour modes, given the average picture colour per cell.
+    // Blanks and line ends take the colour before them, as each colour change costs Scintilla a draw call.
+    inline void TrueColorRuns(const TextGrid& grid, const uint32_t* cell_bgra, std::vector<uint8_t>& out)
+    {
+        out.assign(static_cast<size_t>(grid.rows) * static_cast<size_t>(grid.stride), 0);
+        for (int y = 0; y < grid.rows; ++y) {
+            const char* row = grid.Row(y);
+            uint8_t* colors = &out[static_cast<size_t>(y) * static_cast<size_t>(grid.stride)];
+            uint8_t current = 0;
+            for (int x = 0; x < grid.cols; ++x) {
+                if (row[x] != ' ') {
+                    const uint32_t bgra = cell_bgra[static_cast<size_t>(y) * static_cast<size_t>(grid.cols) + static_cast<size_t>(x)];
+                    current = static_cast<uint8_t>(TrueColorOf(bgra).Index());
+                }
+                colors[x] = current;
+            }
+            for (int x = grid.cols; x < grid.stride; ++x) { colors[x] = current; }
+        }
+    }
+
+    constexpr double kBackdropLiftGamma{ 0.5 };    // raises dark colours, so dim and far walls keep a backdrop
+    constexpr double kBackdropScale{ 0.45 };       // keeps the backdrop well below the glyphs drawn on it
+
+    // Backdrop of a cell for the backdrop mode as 0xBBGGRR, or `false` for cells left black.
+    // The level gets its picture colour lifted, darkened and snapped to steps of 17, which leaves 7 levels per channel. (sprites, sky and 2D parts stay on black)
+    inline bool BackdropColor(const Look look, const uint32_t bgra, uint32_t& bgr)
+    {
+        static const ToneLut lift = MakeGammaLut(kBackdropLiftGamma);
+        if (look != Look::Wall && look != Look::Floor && look != Look::Ceiling && look != Look::Usable && look != Look::Exit) {
+            return false;
+        }
+        const auto dim = [](const uint32_t c) { return static_cast<uint32_t>(lift[c] * kBackdropScale) / 17 * 17; };
+        bgr = dim((bgra >> 16) & 0xFF) | (dim((bgra >> 8) & 0xFF) << 8) | (dim(bgra & 0xFF) << 16);
         return true;
     }
 
