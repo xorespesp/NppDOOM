@@ -45,17 +45,13 @@ try
 {
 	Set-Location -LiteralPath $PSScriptRoot
 
-	# Notepad++ loads plugins\NppDOOM\NppDOOM.dll, which looks for the engine DLL and the IWAD next to itself.
+	# Laid out by `cmake --build --preset <preset> --target install`.
+	$preset = @{ Release = "win64-rel"; Debug = "win64-dbg" }[$Configuration]
+	$copySrcDir = (Get-Item -ErrorAction Stop -LiteralPath "out\install\$preset\NppDOOM").FullName
 	$nppPluginDir = "C:\Program Files\Notepad++\plugins"
 	$copyDstDir = Join-Path -Path $nppPluginDir -ChildPath "NppDOOM"
-	$copySrcFiles = @(
-		"bin\x64-$Configuration\NppDOOM.dll",
-		"bin\x64-$Configuration\MJDOOM.dll",
-		"resources\freedoom\freedoom1.wad"
-	) | ForEach-Object { (Get-Item -ErrorAction Stop -LiteralPath $_).FullName }
 
-	Write-Host "Plugin Files  :"
-	$copySrcFiles | ForEach-Object { Write-Host "  '$_'" }
+	Write-Host "Plugin Folder : '$copySrcDir'"
 	Write-Host "Install Path  : '$copyDstDir'`n"
 
 	if (-not (Test-Path -PathType Container -Path $copyDstDir)) {
@@ -67,7 +63,7 @@ try
 	}
 
 	Write-Host "`nInstalling... " -NoNewLine
-	Copy-Item -ErrorAction Stop -LiteralPath $copySrcFiles -Destination $copyDstDir -Force
+	Copy-Item -ErrorAction Stop -Path (Join-Path $copySrcDir "*") -Destination $copyDstDir -Recurse -Force
 	Write-Host "Success!" -ForegroundColor DarkGreen
 	Start-Sleep -Seconds 1.0
 }

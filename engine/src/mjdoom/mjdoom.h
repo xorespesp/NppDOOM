@@ -104,24 +104,18 @@ typedef struct mj_options
 #define MJ_KEY_F11        (0x80 + 0x57)
 #define MJ_KEY_F12        (0x80 + 0x58)
 
-#if defined(MJDOOM_BUILD)
-#define MJ_EXPORT __declspec(dllexport)
-#else
-#define MJ_EXPORT
-#endif
-
 // Hosts call this first and stop unless it equals their `MJ_API_VERSION`. (struct layouts differ between versions)
-MJ_EXPORT int MJ_GetApiVersion(void);
+int MJ_GetApiVersion(void);
 
 // Loads the IWAD and sets up the game; frames come from `MJ_Tick`. Returns 0 on failure. (startup errors also go to `on_exit`)
 // `host` and `opts` are copied; strings must stay valid until this returns.
-MJ_EXPORT int MJ_Create(const mj_host_t* host, const mj_options_t* opts);
+int MJ_Create(const mj_host_t* host, const mj_options_t* opts);
 
 // Sleeps (`sleep_ms`) until a game tic is due, runs the due tics and presents a frame. Returns 0 once the engine has stopped.
-MJ_EXPORT int MJ_Tick(void);
+int MJ_Tick(void);
 
 // Queues a key press or release for the next tic; dropped if the queue is full.
-MJ_EXPORT void MJ_PostKey(int pressed, int key);
+void MJ_PostKey(int pressed, int key);
 
 // For hosts that load the DLL at run time.
 typedef int  (*mj_get_api_version_fn)(void);

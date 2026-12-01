@@ -1,5 +1,5 @@
 #include "plugin_impl.hh"
-#include "npp_defs/menuCmdID.h"
+#include "npp/menuCmdID.h"
 #include "utils.hh"
 
 #include <atomic>
@@ -16,7 +16,7 @@
 
 #include "console.hh"
 #include "scintilla_utils.hh"
-#include "../../mod-engine/src/mjdoom/mjdoom.h"
+#include "../../engine/src/mjdoom/mjdoom.h"
 #include "ascii_raster.hh"
 
 #define UM_STOPDOOM (WM_APP + 0x9000)

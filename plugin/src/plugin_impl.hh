@@ -1,5 +1,5 @@
 #pragma once
-#include "npp_defs/PluginInterface.h" // All difinitions of plugin interface
+#include "npp/PluginInterface.h" // All difinitions of plugin interface
 
 #include <array>
 #include <memory>

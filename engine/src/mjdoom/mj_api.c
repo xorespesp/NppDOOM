@@ -28,7 +28,7 @@ static jmp_buf exit_jump;
 static struct { int pressed, key; } key_queue[KEY_QUEUE_SIZE];
 static unsigned int key_read, key_write;
 
-MJ_EXPORT int MJ_GetApiVersion(void)
+int MJ_GetApiVersion(void)
 {
     return MJ_API_VERSION;
 }
@@ -47,7 +47,7 @@ static char *ModulePath(void)
     return M_StringDuplicate(path);
 }
 
-MJ_EXPORT int MJ_Create(const mj_host_t *host, const mj_options_t *opts)
+int MJ_Create(const mj_host_t *host, const mj_options_t *opts)
 {
     if (state != MJ_STATE_IDLE || host == NULL || host->present == NULL || opts == NULL || opts->iwad_path == NULL)
     {
@@ -84,7 +84,7 @@ MJ_EXPORT int MJ_Create(const mj_host_t *host, const mj_options_t *opts)
     return 1;
 }
 
-MJ_EXPORT int MJ_Tick(void)
+int MJ_Tick(void)
 {
     if (state != MJ_STATE_RUNNING)
     {
@@ -99,7 +99,7 @@ MJ_EXPORT int MJ_Tick(void)
     return 1;
 }
 
-MJ_EXPORT void MJ_PostKey(int pressed, int key)
+void MJ_PostKey(int pressed, int key)
 {
     const unsigned int next = (key_write + 1) % KEY_QUEUE_SIZE;
     if (next == key_read)

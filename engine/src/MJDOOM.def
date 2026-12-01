@@ -1,0 +1,6 @@
+; The engine's C API from mjdoom.h, exported by MJDOOM.dll.
+EXPORTS
+    MJ_GetApiVersion
+    MJ_Create
+    MJ_Tick
+    MJ_PostKey

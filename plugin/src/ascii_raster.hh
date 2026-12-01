@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-#include "../../mod-engine/src/mjdoom/mjdoom.h"
+#include "../../engine/src/mjdoom/mjdoom.h"
 
 // Frame -> text conversion for the ASCII modes, driven by the engine G-buffer.
 // Plain C++: box filtering and lookups on a 320x200 frame need no image library.
