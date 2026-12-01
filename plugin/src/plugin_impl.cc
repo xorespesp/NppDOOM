@@ -14,7 +14,6 @@
 #include <numbers>
 #include <Windows.h>
 
-#include "console.hh"
 #include "scintilla_utils.hh"
 #include "../../engine/src/mjdoom/mjdoom.h"
 #include "ascii_raster.hh"
@@ -742,7 +741,6 @@ void PluginImpl::onPluginModuleDetach()
 
 void PluginImpl::pluginInit()
 {
-    Console::Open();
     LOG_DEBUG("%s ENTER", __func__);
 
     _hKeyHook = ::SetWindowsHookExW(WH_KEYBOARD, _KeyHookProc, _hInstDLL, ::GetCurrentThreadId());
@@ -764,8 +762,6 @@ void PluginImpl::pluginCleanUp()
     _hKeyHook = nullptr;
 
     s_render_ctx.reset();
-
-    Console::Close();
 }
 
 LRESULT PluginImpl::processNppMessage(UINT uMsg, WPARAM wParam, LPARAM lParam)

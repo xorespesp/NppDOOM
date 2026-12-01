@@ -8,7 +8,6 @@ target_sources(${TARGET_NAME} PRIVATE
     "src/plugin_impl.cc"
     "src/plugin_impl.hh"
     "src/ascii_raster.hh"
-    "src/console.hh"
     "src/scintilla_utils.hh"
     "src/utils.hh"
 

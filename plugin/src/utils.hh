@@ -110,7 +110,6 @@ namespace utils
 
             std::unique_lock lk{ _mtx };
             ::OutputDebugStringA(s.c_str());
-            ::printf("%s", s.c_str());
         }
 
         void log(
@@ -133,7 +132,6 @@ namespace utils
 
             std::unique_lock lk{ _mtx };
             ::OutputDebugStringW(s.c_str());
-            ::wprintf(L"%s", s.c_str());
         }
 
         template <typename... _Args>
