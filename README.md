@@ -12,9 +12,14 @@
 
 ## Quickstart
 
-Needs Windows and the x64 build of Notepad++ 8.4.8 or later.
+### 1. Install [Notepad++](https://notepad-plus-plus.org/downloads/)
 
-### 1. Install
+Download the x64 installer and install it.
+
+> [!NOTE]
+> Notepad++ v8.4.8 or later is required.
+
+### 2. Install NppDOOM
 
 **From PowerShell**
 
@@ -33,7 +38,7 @@ This downloads the latest release and puts it in your Notepad++ plugins folder.
 2. In Notepad++, click `Plugins > Open Plugins Folder...`, make a folder named `NppDOOM`, and extract the zip into it.
 3. Restart Notepad++.
 
-### 2. Play
+### 3. Play
 
 Click `Plugins > NppDOOM > Run DOOM`. (Without a WAD file of your own, it runs the built-in Freedoom.)
 
