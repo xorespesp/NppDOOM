@@ -10,7 +10,7 @@
 class PluginImpl final {
 public:
     static constexpr std::wstring_view kPluginName{ L"NppDOOM" }; // [STEP 1] Here define your plugin name
-    static constexpr int kNumOfCommands{ 3 }; // [STEP 2] Here define the number of your plugin commands
+    static constexpr int kNumOfCommands{ 4 }; // [STEP 2] Here define the number of your plugin commands
 
 private:
     HINSTANCE _hInstDLL{};
@@ -90,16 +90,22 @@ private:
         return true;
     }
 
+    bool _registerMenuSeparator(const size_t cmdIndex) {
+        if (cmdIndex >= kNumOfCommands) { return false; }
+        // NOTE: Notepad++ draws an item without a function as a separator line.
+        _pluginFuncItems[cmdIndex] = FuncItem{};
+        return true;
+    }
+
     //----------------------------------------------//
     //-- STEP 4. DEFINE YOUR ASSOCIATED FUNCTIONS --//
     //----------------------------------------------//
 public:
-    static void COMMAND_Version();
-
-    static void COMMAND_StartDOOM();
     static void COMMAND_OpenIWADFolder();
+    static void COMMAND_StartDOOM();
     static void COMMAND_StopDOOM();
     static void COMMAND_PauseDOOM();
     static void COMMAND_ResumeDOOM();
+    static void COMMAND_About();
 
 }; // class

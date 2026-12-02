@@ -36,6 +36,29 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
+    },
+    {
+      "name": "strict",
+      "hidden": true,
+      "cacheVariables": {
+        "NPPDOOM_ENABLE_STRICT_BUILD": "ON"
+      }
+    },
+    {
+      "name": "win64-rel-strict",
+      "displayName": "W64-REL (Strict)",
+      "inherits": [
+        "win64-rel",
+        "strict"
+      ]
+    },
+    {
+      "name": "win64-dbg-strict",
+      "displayName": "W64-DBG (Strict)",
+      "inherits": [
+        "win64-dbg",
+        "strict"
+      ]
     }
   ],
   "buildPresets": [
@@ -46,6 +69,14 @@
     {
       "name": "win64-dbg",
       "configurePreset": "win64-dbg"
+    },
+    {
+      "name": "win64-rel-strict",
+      "configurePreset": "win64-rel-strict"
+    },
+    {
+      "name": "win64-dbg-strict",
+      "configurePreset": "win64-dbg-strict"
     }
   ]
 }

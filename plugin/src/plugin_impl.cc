@@ -19,6 +19,7 @@
 #include "mjdoom/mjdoom.h"
 #include "ascii_raster.hh"
 #include "iwad_source.hh"
+#include "nppdoom_version.h"
 
 #define UM_STOPDOOM (WM_APP + 0x9000)
 
@@ -1101,9 +1102,10 @@ void PluginImpl::pluginInit()
         return;
     }
 
-    _registerPluginCommand(0, L"Version", COMMAND_Version, false, nullptr);
-    _registerPluginCommand(1, L"Run DOOM", COMMAND_StartDOOM, false, nullptr);
-    _registerPluginCommand(2, L"Open IWAD Folder", COMMAND_OpenIWADFolder, false, nullptr);
+    _registerPluginCommand(0, L"Run DOOM", COMMAND_StartDOOM, false, nullptr);
+    _registerPluginCommand(1, L"Open IWAD Folder", COMMAND_OpenIWADFolder, false, nullptr);
+    _registerMenuSeparator(2);
+    _registerPluginCommand(3, L"About", COMMAND_About, false, nullptr);
 }
 
 void PluginImpl::pluginCleanUp()
@@ -1238,15 +1240,17 @@ static std::filesystem::path PluginConfigFolder()
     return std::filesystem::path(npp_config_dir) / "NppDOOM";
 }
 
-void PluginImpl::COMMAND_Version()
+void PluginImpl::COMMAND_OpenIWADFolder()
 {
-    LOG_DEBUG("%s ENTER", __func__);
-    ::MessageBoxW(
-        NULL,
-        L"Build: " __DATE__ L", " __TIME__,
-        kPluginName.data(),
-        MB_OK
-    );
+    const HWND npp = PluginImpl::instance().getNppData()._nppHandle;
+    const std::filesystem::path folder = PluginConfigFolder();
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    // NOTE: `ShellExecuteW` returns a value above 32 on success, not a module handle.
+    if (ec || reinterpret_cast<INT_PTR>(::ShellExecuteW(npp, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+        LOG_DEBUG(L"couldn't open %ls", folder.c_str());
+        ::MessageBoxW(npp, (L"NppDOOM couldn't open " + folder.wstring()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
+    }
 }
 
 void PluginImpl::COMMAND_StartDOOM()
@@ -1422,15 +1426,13 @@ void PluginImpl::COMMAND_ResumeDOOM()
     s_render_ctx->flag_update_frame = true;
 }
 
-void PluginImpl::COMMAND_OpenIWADFolder()
+void PluginImpl::COMMAND_About()
 {
-    const HWND npp = PluginImpl::instance().getNppData()._nppHandle;
-    const std::filesystem::path folder = PluginConfigFolder();
-    std::error_code ec;
-    std::filesystem::create_directories(folder, ec);
-    // NOTE: `ShellExecuteW` returns a value above 32 on success, not a module handle.
-    if (ec || reinterpret_cast<INT_PTR>(::ShellExecuteW(npp, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-        LOG_DEBUG(L"couldn't open %ls", folder.c_str());
-        ::MessageBoxW(npp, (L"NppDOOM couldn't open " + folder.wstring()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
-    }
+    LOG_DEBUG("%s ENTER", __func__);
+    ::MessageBoxW(
+        NULL,
+        L"NppDOOM " NPPDOOM_VERSION_WSTRING L"\nBuild: " __DATE__ L", " __TIME__,
+        kPluginName.data(),
+        MB_OK
+    );
 }

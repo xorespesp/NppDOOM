@@ -11,6 +11,7 @@ add_custom_command(
     DEPENDS "${CMAKE_SOURCE_DIR}/resources/freedoom/freedoom1.wad"
     VERBATIM
 )
+configure_file("src/nppdoom_version.h.in" "${CMAKE_CURRENT_BINARY_DIR}/nppdoom_version.h" @ONLY)
 configure_file("src/NppDOOM.rc.in" "${CMAKE_CURRENT_BINARY_DIR}/NppDOOM.rc" @ONLY)
 # rc.exe doesn't report the zip as an input, so this rebuilds the resource when the zip changes.
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/NppDOOM.rc" PROPERTIES OBJECT_DEPENDS "${BUILTIN_IWAD_ZIP}")
@@ -37,7 +38,7 @@ target_compile_features(${TARGET_NAME} PRIVATE cxx_std_20)
 
 # `SYSTEM` keeps the vendored headers' warnings out of ours.
 target_include_directories(${TARGET_NAME} SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/vendor")
-target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/engine/src")
+target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/engine/src" "${CMAKE_CURRENT_BINARY_DIR}")
 
 target_compile_definitions(${TARGET_NAME} PRIVATE
     UNICODE
@@ -47,13 +48,12 @@ target_compile_definitions(${TARGET_NAME} PRIVATE
 )
 
 target_compile_options(${TARGET_NAME} PRIVATE
-    /Wall
-    /wd5045
-    /external:anglebrackets
-    /external:W0
+    ${COMMON_COMPILE_OPTIONS}
+    ${WARNING_OPTIONS}
     /permissive-
     /sdl
 )
+target_link_options(${TARGET_NAME} PRIVATE ${COMMON_LINK_OPTIONS})
 
 add_library(${TARGET_NAME}_miniz STATIC "vendor/miniz/miniz.c")
 target_compile_definitions(${TARGET_NAME}_miniz PUBLIC
@@ -62,10 +62,9 @@ target_compile_definitions(${TARGET_NAME}_miniz PUBLIC
     MINIZ_NO_DEFLATE_APIS
     MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 )
-target_compile_options(${TARGET_NAME}_miniz PRIVATE /W0)
-target_link_libraries(${TARGET_NAME}_miniz PRIVATE ${BUILD_OPTIONS_TARGET_NAME})
+target_compile_options(${TARGET_NAME}_miniz PRIVATE ${COMMON_COMPILE_OPTIONS})
 
-target_link_libraries(${TARGET_NAME} PRIVATE ${BUILD_OPTIONS_TARGET_NAME} ${TARGET_NAME}_miniz)
+target_link_libraries(${TARGET_NAME} PRIVATE ${TARGET_NAME}_miniz)
 
 # MJDOOM.dll is loaded at run time, not linked.
 add_dependencies(${TARGET_NAME} ${ENGINE_DLL_TARGET_NAME})

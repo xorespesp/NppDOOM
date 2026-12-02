@@ -7,10 +7,9 @@ if (NOT WIN32 OR NOT MSVC)
 endif()
 
 # Target names, shared with the subdirectories.
-set(BUILD_OPTIONS_TARGET_NAME ${PROJECT_NAME}_build_options)
-set(ENGINE_TARGET_NAME mjdoom)
-set(ENGINE_DLL_TARGET_NAME mjdoom_dll)
 set(PLUGIN_TARGET_NAME ${PROJECT_NAME})
+set(ENGINE_TARGET_NAME mjdoom)
+set(ENGINE_DLL_TARGET_NAME ${ENGINE_TARGET_NAME}_dll)
 
 # Must match the plugin DLL name. (Notepad++ only loads plugins\<name>\<name>.dll)
 set(PLUGIN_INSTALL_DIR ${PLUGIN_TARGET_NAME})
@@ -24,18 +23,26 @@ set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 # The plugin loads MJDOOM.dll from its own folder.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-add_library(${BUILD_OPTIONS_TARGET_NAME} INTERFACE)
-target_compile_options(${BUILD_OPTIONS_TARGET_NAME} INTERFACE /utf-8)
-target_link_options(${BUILD_OPTIONS_TARGET_NAME} INTERFACE
+set(COMMON_COMPILE_OPTIONS /utf-8)
+set(COMMON_LINK_OPTIONS
+    /PDBALTPATH:%_PDB%    # the DLL records only the PDB's file name, not the build path
     $<$<CONFIG:Release>:/DEBUG>
     $<$<CONFIG:Release>:/OPT:REF>
     $<$<CONFIG:Release>:/OPT:ICF>
 )
 
+option(NPPDOOM_ENABLE_STRICT_BUILD "Build our targets with every warning (/Wall) instead of /W4" OFF)
+if (NPPDOOM_ENABLE_STRICT_BUILD)
+    set(WARNING_OPTIONS /Wall /wd5045)
+else()
+    set(WARNING_OPTIONS /W4)
+endif()
+list(APPEND WARNING_OPTIONS /external:anglebrackets /external:W0)
+
 add_subdirectory(engine)
 add_subdirectory(plugin)
 
-# Notices that have to ship with the binaries.
+# Install license files
 install(FILES "LICENSE" DESTINATION ${PLUGIN_INSTALL_DIR}/licenses)
 install(FILES
     "resources/freedoom/COPYING.txt"

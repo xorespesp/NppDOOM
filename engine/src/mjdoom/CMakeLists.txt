@@ -1,23 +1,10 @@
+project(MJDOOM VERSION 0.1.0 LANGUAGES C)
+
 set(TARGET_NAME ${ENGINE_TARGET_NAME})
-set(ENGINE_OPTIONS_TARGET_NAME ${TARGET_NAME}_build_options)
-set(UPSTREAM_TARGET_NAME ${TARGET_NAME}_upstream)
 
-add_library(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE)
-target_compile_features(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE c_std_17)
-# Force-included `mj_crt.h` sends console output to the host `log` and turns `exit` into an engine stop.
-target_compile_options(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE "/FI${CMAKE_CURRENT_SOURCE_DIR}/mj_crt.h")
-target_compile_definitions(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE
-    MJDOOM
-    WIN32_LEAN_AND_MEAN
-    NOMINMAX
-    _CRT_SECURE_NO_WARNINGS
-    _CRT_NONSTDC_NO_DEPRECATE
-)
-target_include_directories(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE ${BUILD_OPTIONS_TARGET_NAME})
-
-add_library(${UPSTREAM_TARGET_NAME} OBJECT)
-target_sources(${UPSTREAM_TARGET_NAME} PRIVATE
+# Links into MJDOOM.dll, or straight into any other host binary.
+add_library(${TARGET_NAME} STATIC)
+target_sources(${TARGET_NAME} PRIVATE
     "aes_prng.c"
     "am_map.c"
     "d_event.c"
@@ -118,20 +105,7 @@ target_sources(${UPSTREAM_TARGET_NAME} PRIVATE
     "wi_stuff.c"
     "win_opendir.c"
     "z_zone.c"
-)
 
-target_compile_options(${UPSTREAM_TARGET_NAME} PRIVATE
-    /W4
-    /external:anglebrackets
-    /external:W0
-)
-
-target_link_libraries(${UPSTREAM_TARGET_NAME} PRIVATE ${ENGINE_OPTIONS_TARGET_NAME})
-
-
-# Links into MJDOOM.dll, or straight into any other host binary.
-add_library(${TARGET_NAME} STATIC)
-target_sources(${TARGET_NAME} PRIVATE
     "mj_api.c"
     "mj_gbuffer.c"
     "mj_log.c"
@@ -142,16 +116,18 @@ target_sources(${TARGET_NAME} PRIVATE
     "mj_iwad.c"
 )
 
-target_compile_options(${TARGET_NAME} PRIVATE
-    /Wall
-    /wd5045
-    /external:anglebrackets
-    /external:W0
+target_compile_features(${TARGET_NAME} PRIVATE c_std_17)
+target_compile_options(${TARGET_NAME} PRIVATE ${COMMON_COMPILE_OPTIONS} ${WARNING_OPTIONS})
+# Force-included `mj_crt.h` sends console output to the host `log` and turns `exit` into an engine stop.
+target_compile_options(${TARGET_NAME} PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/mj_crt.h")
+target_compile_definitions(${TARGET_NAME} PRIVATE
+    MJDOOM
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    _CRT_SECURE_NO_WARNINGS
+    _CRT_NONSTDC_NO_DEPRECATE
 )
 
-# Hosts include mjdoom.h from here.
-target_include_directories(${TARGET_NAME} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(${TARGET_NAME} PRIVATE
-    ${ENGINE_OPTIONS_TARGET_NAME}
-    ${UPSTREAM_TARGET_NAME}
-)
+configure_file("mj_version.h.in" "${CMAKE_CURRENT_BINARY_DIR}/mj_version.h" @ONLY)
+# Hosts include mjdoom.h from here, and the DLL's resources mj_version.h.
+target_include_directories(${TARGET_NAME} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")

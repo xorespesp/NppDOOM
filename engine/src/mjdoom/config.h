@@ -4,10 +4,12 @@
 #ifndef MJDOOM_CONFIG_H
 #define MJDOOM_CONFIG_H
 
+#include "mj_version.h"
+
 #define PACKAGE_NAME     "MJDOOM"
 #define PACKAGE_TARNAME  "mjdoom"
-#define PACKAGE_VERSION  "0.1.0"
-#define PACKAGE_STRING   "MJDOOM 0.1.0"
+#define PACKAGE_VERSION  MJ_VERSION_STRING
+#define PACKAGE_STRING   "MJDOOM " MJ_VERSION_STRING
 #define PROGRAM_PREFIX   "mj"
 
 // MSVC has neither declaration; doomtype.h then maps them to `stricmp` / `strnicmp`

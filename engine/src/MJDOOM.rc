@@ -1,0 +1,30 @@
+// File properties of MJDOOM.dll, carrying the engine's own version.
+#include <winver.h>
+#include "mj_version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     MJ_VERSION_MAJOR, MJ_VERSION_MINOR, MJ_VERSION_PATCH, 0
+PRODUCTVERSION  MJ_VERSION_MAJOR, MJ_VERSION_MINOR, MJ_VERSION_PATCH, 0
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_DLL
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription",  "Core engine of NppDOOM"
+            VALUE "FileVersion",      MJ_VERSION_STRING
+            VALUE "InternalName",     "MJDOOM"
+            VALUE "OriginalFilename", "MJDOOM.dll"
+            VALUE "ProductName",      "MJDOOM"
+            VALUE "ProductVersion",   MJ_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

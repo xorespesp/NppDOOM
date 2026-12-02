@@ -1,4 +1,33 @@
 // Configured by CMake, so the paths below are absolute.
+#include <winver.h>
 #include "@CMAKE_CURRENT_SOURCE_DIR@/src/resource.h"
+#include "@CMAKE_CURRENT_BINARY_DIR@/nppdoom_version.h"
 
 IDR_BUILTIN_IWAD RCDATA "@BUILTIN_IWAD_ZIP@"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     NPPDOOM_VERSION_MAJOR, NPPDOOM_VERSION_MINOR, NPPDOOM_VERSION_PATCH, 0
+PRODUCTVERSION  NPPDOOM_VERSION_MAJOR, NPPDOOM_VERSION_MINOR, NPPDOOM_VERSION_PATCH, 0
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_DLL
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription",  "NppDOOM plugin for Notepad++"
+            VALUE "FileVersion",      NPPDOOM_VERSION_STRING
+            VALUE "InternalName",     "NppDOOM"
+            VALUE "OriginalFilename", "NppDOOM.dll"
+            VALUE "ProductName",      "NppDOOM"
+            VALUE "ProductVersion",   NPPDOOM_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -7,21 +7,14 @@ add_library(${TARGET_NAME} SHARED)
 target_sources(${TARGET_NAME} PRIVATE
     "src/dllmain.c"
     "src/MJDOOM.def"
+    "src/MJDOOM.rc"
 )
 
 target_compile_features(${TARGET_NAME} PRIVATE c_std_17)
+target_compile_options(${TARGET_NAME} PRIVATE ${COMMON_COMPILE_OPTIONS} ${WARNING_OPTIONS})
+target_link_options(${TARGET_NAME} PRIVATE ${COMMON_LINK_OPTIONS})
 
-target_compile_options(${TARGET_NAME} PRIVATE
-    /Wall
-    /wd5045
-    /external:anglebrackets
-    /external:W0
-)
-
-target_link_libraries(${TARGET_NAME} PRIVATE
-    ${ENGINE_TARGET_NAME}
-    ${BUILD_OPTIONS_TARGET_NAME}
-)
+target_link_libraries(${TARGET_NAME} PRIVATE ${ENGINE_TARGET_NAME})
 
 # The plugin loads MJDOOM.dll by name.
 set_target_properties(${TARGET_NAME} PROPERTIES OUTPUT_NAME "MJDOOM")
