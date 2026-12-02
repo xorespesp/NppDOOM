@@ -16,7 +16,7 @@
 
 char *video_driver = "";
 boolean screenvisible = true;
-int vanilla_keyboard_mapping = 1;
+int vanilla_keyboard_mapping = 0;      // hosts pass characters, so savegame names read them instead of the bound key
 boolean screensaver_mode = false;
 int usegamma = 0;
 pixel_t *I_VideoBuffer = NULL;
@@ -144,8 +144,8 @@ void I_SetWindowTitle(const char *title)
 // Keys queued by the host become Doom key events here, once per tic.
 void I_StartTic(void)
 {
-    int pressed, key;
-    while (MJ_PopKey(&pressed, &key))
+    int pressed, key, ch;
+    while (MJ_PopKey(&pressed, &key, &ch))
     {
         event_t ev;
         memset(&ev, 0, sizeof(ev));
@@ -153,8 +153,8 @@ void I_StartTic(void)
         ev.data1 = key;
         if (pressed)
         {
-            ev.data2 = key;
-            ev.data3 = (key >= ' ' && key < 127) ? key : 0;    // typed character, for savegame names
+            ev.data2 = ch;                                    // cheats and menu shortcuts
+            ev.data3 = (ch >= ' ' && ch < 127) ? ch : 0;      // typed text, for savegame names
         }
         D_PostEvent(&ev);
     }

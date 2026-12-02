@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define MJ_API_VERSION 6
+#define MJ_API_VERSION 7
 
 // UTF-8 text, as is every string across this API.
 #if defined(__cplusplus) && defined(__cpp_char8_t)
@@ -166,13 +166,15 @@ int MJ_Create(const mj_host_t* host, const mj_options_t* opts);
 int MJ_Tick(void);
 
 // Queues a key press or release for the next tic; dropped if the queue is full.
-void MJ_PostKey(int pressed, int key);
+// `key` is what bindings and menus act on, `ch` the character a press types without modifiers, 0 for none.
+// NOTE: A host that remaps keys still passes each key's own `ch`, as cheats and savegame names read only that.
+void MJ_PostKey(int pressed, int key, int ch);
 
 // For hosts that load the DLL at run time.
 typedef int  (*mj_get_api_version_fn)(void);
 typedef int  (*mj_create_fn)(const mj_host_t* host, const mj_options_t* opts);
 typedef int  (*mj_tick_fn)(void);
-typedef void (*mj_post_key_fn)(int pressed, int key);
+typedef void (*mj_post_key_fn)(int pressed, int key, int ch);
 
 #ifdef __cplusplus
 }

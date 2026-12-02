@@ -29,7 +29,7 @@ uint32_t MJ_HostTicksMs(void);
 void MJ_HostSleepMs(uint32_t ms);
 
 // Next queued key event from `MJ_PostKey`; false when the queue is empty.
-boolean MJ_PopKey(int *pressed, int *key);
+boolean MJ_PopKey(int *pressed, int *key, int *ch);
 
 // Folder for config and savegames, with a trailing separator, created if missing. Caller frees.
 char *MJ_GetPrefPath(void);

@@ -25,7 +25,7 @@ static mj_state_t state = MJ_STATE_IDLE;
 static jmp_buf exit_jump;
 
 #define KEY_QUEUE_SIZE 64
-static struct { int pressed, key; } key_queue[KEY_QUEUE_SIZE];
+static struct { int pressed, key, ch; } key_queue[KEY_QUEUE_SIZE];
 static unsigned int key_read, key_write;
 
 int MJ_GetApiVersion(void)
@@ -118,7 +118,7 @@ int MJ_Tick(void)
     return 1;
 }
 
-void MJ_PostKey(int pressed, int key)
+void MJ_PostKey(int pressed, int key, int ch)
 {
     const unsigned int next = (key_write + 1) % KEY_QUEUE_SIZE;
     if (next == key_read)
@@ -127,10 +127,11 @@ void MJ_PostKey(int pressed, int key)
     }
     key_queue[key_write].pressed = pressed;
     key_queue[key_write].key = key;
+    key_queue[key_write].ch = ch;
     key_write = next;
 }
 
-boolean MJ_PopKey(int *pressed, int *key)
+boolean MJ_PopKey(int *pressed, int *key, int *ch)
 {
     if (key_read == key_write)
     {
@@ -138,6 +139,7 @@ boolean MJ_PopKey(int *pressed, int *key)
     }
     *pressed = key_queue[key_read].pressed;
     *key = key_queue[key_read].key;
+    *ch = key_queue[key_read].ch;
     key_read = (key_read + 1) % KEY_QUEUE_SIZE;
     return true;
 }

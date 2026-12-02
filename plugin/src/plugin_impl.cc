@@ -98,6 +98,13 @@ namespace
 
     bool& SwallowedKey(const DWORD vk) { return s_swallowed_keys[vk & 0xFF]; }
 
+    // The character a virtual key types without modifiers, in lowercase; 0 for none.
+    int KeyChar(const DWORD vk)
+    {
+        const UINT ch = ::MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR);    // letters come uppercase, dead keys with the top bit set
+        return (ch >= ' ' && ch < 0x7F) ? std::tolower(static_cast<int>(ch)) : 0;
+    }
+
     double QpcNowMs()
     {
         static const double freq = [] {
@@ -192,11 +199,11 @@ namespace
 
         // Posts a key to the engine and remembers which keys it holds down.
         // An engine key two virtual keys send (W and Up) goes up only when neither holds it.
-        void PostKey(const DWORD vk, const int key, const bool pressed)
+        void PostKey(const DWORD vk, const int key, const int ch, const bool pressed)
         {
             HeldKey(vk) = pressed ? key : 0;
             if (!pressed && std::find(held_keys.begin(), held_keys.end(), key) != held_keys.end()) { return; }
-            fnPostKey(pressed ? 1 : 0, key);
+            fnPostKey(pressed ? 1 : 0, key, ch);
         }
 
         // Lets go of every key DOOM holds when it stops getting keys. (pause, stop, focus elsewhere)
@@ -205,7 +212,7 @@ namespace
         {
             for (size_t vk = 0; vk < held_keys.size(); ++vk) {
                 if (held_keys[vk]) {
-                    fnPostKey(0, held_keys[vk]);
+                    fnPostKey(0, held_keys[vk], 0);
                     held_keys[vk] = 0;
                     s_swallowed_keys[vk] = true;
                 }
@@ -892,7 +899,7 @@ private:
     }
 
 public:
-    // Forwards a Windows virtual key to the engine; `false` for keys DOOM doesn't use.
+    // Forwards a Windows virtual key to the engine as its bound key and its own character; `false` for keys DOOM doesn't use.
     static bool processKeyEventForDoom(
         const DWORD vkCode,
         const bool isKeyPressed)
@@ -901,7 +908,7 @@ public:
         if (!s_render_ctx || !s_render_ctx->fnPostKey || !_mapDoomKeyCode(vkCode, key)) {
             return false;
         }
-        s_render_ctx->PostKey(vkCode, key, isKeyPressed);
+        s_render_ctx->PostKey(vkCode, key, KeyChar(vkCode), isKeyPressed);
         return true;
     }
 
@@ -924,7 +931,7 @@ private:
          * Backspace   : Menu Back / Erase
          * -/=         : Smaller / Larger View, Automap Zoom
          * F1          : Help Screen
-         * Other letters and digits pass through as typed. (savegame names; no cheat gets through, as they all start with "id")
+         * Other letters and digits pass through unchanged.
          */
         const bool isAlphaOrNumber =
             ('A' <= vkCode && vkCode <= 'Z') ||
@@ -1030,7 +1037,7 @@ static LRESULT CALLBACK _KeyHookProc(
             // A release goes to DOOM only for a key it holds, wherever the focus is.
             // Notepad++ saw every other key go down, so it gets the release too.
             if (s_render_ctx && s_render_ctx->HeldKey(vkCode)) {
-                s_render_ctx->PostKey(vkCode, s_render_ctx->HeldKey(vkCode), false);
+                s_render_ctx->PostKey(vkCode, s_render_ctx->HeldKey(vkCode), 0, false);
                 bHandled = doomFocused;
             }
         }
