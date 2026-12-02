@@ -1,0 +1,74 @@
+# Builds the x64 plugin zip. A version tag also drafts a GitHub release, published by hand after a test install.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:    # build only, the zips stay as a workflow artifact
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up MSVC
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $before = @{}
+          Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            $name, $value = $_ -split '=', 2
+            if ($before[$name] -ne $value) { "$name=$value" | Add-Content $env:GITHUB_ENV }
+          }
+
+      - name: Configure
+        run: cmake --preset win64-rel
+
+      - name: Build
+        run: cmake --build --preset win64-rel
+
+      - name: Install
+        run: cmake --build --preset win64-rel --target install
+
+      # The plugin list needs its version to match the DLL's.
+      - name: Check version
+        run: |
+          $version = (Get-Item out/install/win64-rel/NppDOOM/NppDOOM.dll).VersionInfo.ProductVersion
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME doesn't match the plugin version $version."
+          }
+          "VERSION=$version" | Add-Content $env:GITHUB_ENV
+
+      # Plugins Admin wants the DLL at the zip root, and `install.ps1` fetches this fixed name.
+      - name: Package
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Push-Location out/install/win64-rel/NppDOOM
+          cmake -E tar cf "$env:GITHUB_WORKSPACE/NppDOOM_plugin_x64.zip" --format=zip (Get-ChildItem -Name)
+          Set-Location ../symbols
+          cmake -E tar cf "$env:GITHUB_WORKSPACE/NppDOOM_plugin_symbols_x64.zip" --format=zip (Get-ChildItem -Name)
+          Pop-Location
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NppDOOM_x64
+          path: |
+            NppDOOM_plugin_x64.zip
+            NppDOOM_plugin_symbols_x64.zip
+
+      - name: Draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $hash = (Get-FileHash NppDOOM_plugin_x64.zip -Algorithm SHA256).Hash.ToLower()
+          gh release create $env:GITHUB_REF_NAME NppDOOM_plugin_x64.zip NppDOOM_plugin_symbols_x64.zip --draft --verify-tag --title "NppDOOM $env:VERSION" --notes "SHA-256 of ``NppDOOM_plugin_x64.zip``: ``$hash``"

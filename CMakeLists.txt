@@ -49,3 +49,4 @@ install(FILES
     "resources/freedoom/CREDITS.txt"
     DESTINATION ${PLUGIN_INSTALL_DIR}/licenses/freedoom
 )
+install(FILES "plugin/vendor/miniz/LICENSE" DESTINATION ${PLUGIN_INSTALL_DIR}/licenses/miniz)

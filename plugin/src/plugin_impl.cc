@@ -532,8 +532,6 @@ namespace
         void PickRenderMode(const RenderMode mode)
         {
             chosen_mode = mode;
-            render_stats.clear();
-            ShowRenderMode();
         }
 
         // The debug view counts as the mode it was opened from.
@@ -557,13 +555,13 @@ namespace
             }
         }
 
-        // Shows the mode and the latest render stats in the status bar's language field.
+        // Shows the latest render stats in the status bar's language field.
         // Notepad++ overwrites that field on every buffer switch, so resuming shows it again.
-        void ShowRenderMode() const
+        void ShowStatus() const
         {
             const std::wstring text = render_stats.empty()
-                ? utils::string::c_wformat(L"%ls: %hs", PluginImpl::kPluginName.data(), RenderModeName(chosen_mode))
-                : utils::string::c_wformat(L"%ls: %hs | %hs", PluginImpl::kPluginName.data(), RenderModeName(chosen_mode), render_stats.c_str());
+                ? std::wstring(PluginImpl::kPluginName)
+                : utils::string::c_wformat(L"%ls: %hs", PluginImpl::kPluginName.data(), render_stats.c_str());
             ::SendMessageW(PluginImpl::instance().getNppData()._nppHandle, NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(text.c_str()));
         }
 
@@ -877,7 +875,7 @@ private:
 
         const double n = static_cast<double>(st.frames);
         const double fps = (st.intervals > 0) ? 1000.0 * st.intervals / st.interval_ms : 0.0;
-        ctx.render_stats = utils::string::c_format("%dx%d %.0ffps | conv %.1f sci %.1f draw %.1f ms"
+        ctx.render_stats = utils::string::c_format("%dx%d %.0f fps (conv %.1f sci %.1f draw %.1f ms)"
             , ctx.cols, ctx.rows, fps, st.convert_ms / n, st.sci_ms / n, st.paint_ms / n);
         LOG_DEBUG("[%s] %dx%d | %.1f fps | convert %.2f ms | scintilla %.2f ms (calls %lld, runs %lld) | paint %.2f ms"
             , RenderModeName(ctx.render_mode)
@@ -889,7 +887,7 @@ private:
             , static_cast<long long>(st.runs / st.frames)
             , st.paint_ms / n
         );
-        ctx.ShowRenderMode();
+        ctx.ShowStatus();
         st = {};
     }
 
@@ -1103,9 +1101,9 @@ void PluginImpl::pluginInit()
     }
 
     _registerPluginCommand(0, L"Run DOOM", COMMAND_StartDOOM, false, nullptr);
-    _registerPluginCommand(1, L"Open IWAD Folder", COMMAND_OpenIWADFolder, false, nullptr);
+    _registerPluginCommand(1, L"Open IWAD Folder...", COMMAND_OpenIWADFolder, false, nullptr);
     _registerMenuSeparator(2);
-    _registerPluginCommand(3, L"About", COMMAND_About, false, nullptr);
+    _registerPluginCommand(3, L"About...", COMMAND_About, false, nullptr);
 }
 
 void PluginImpl::pluginCleanUp()
@@ -1175,7 +1173,7 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
                     s_render_ctx->stats = {};
                     s_render_ctx->render_stats.clear();     // numbers from before the pause
                     s_render_ctx->last_frame_ms = 0;        // so the pause doesn't count as a frame interval
-                    s_render_ctx->ShowRenderMode();
+                    s_render_ctx->ShowStatus();
                 }
                 else {
                     s_render_ctx->ReleaseHeldKeys();
@@ -1214,7 +1212,7 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
         // A paused DOOM sets the view up again on resume anyway.
         if (s_render_ctx && s_render_ctx->flag_update_frame) {
             s_render_ctx->ReapplyAfterRestyle();
-            s_render_ctx->ShowRenderMode();     // a language change writes the language name over it
+            s_render_ctx->ShowStatus();     // a language change writes the language name over it
         }
         break;
     }
@@ -1363,7 +1361,7 @@ void PluginImpl::COMMAND_StartDOOM()
     }
 
     s_render_ctx->flag_update_frame = true;
-    s_render_ctx->ShowRenderMode();
+    s_render_ctx->ShowStatus();
 
     ::SetTimer(nppData._nppHandle, 
         reinterpret_cast<UINT_PTR>(&PluginImpl::instance()), 
