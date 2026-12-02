@@ -89,6 +89,10 @@ namespace
 
     int s_block_indicator{ -1 };
     bool s_ticking{ false };    // the engine timer is inside `MJ_Tick`
+    bool s_stop_requested{ false };                 // stop asked for while ticking, done once the tick returns
+    std::array<bool, 256> s_swallowed_keys{};       // keys DOOM let go of while still physically down, per virtual key
+
+    bool& SwallowedKey(const DWORD vk) { return s_swallowed_keys[vk & 0xFF]; }
 
     double QpcNowMs()
     {
@@ -182,17 +186,24 @@ namespace
         int& HeldKey(const DWORD vk) { return held_keys[vk & 0xFF]; }
 
         // Posts a key to the engine and remembers which keys it holds down.
+        // An engine key two virtual keys send (W and Up) goes up only when neither holds it.
         void PostKey(const DWORD vk, const int key, const bool pressed)
         {
-            fnPostKey(pressed ? 1 : 0, key);
             HeldKey(vk) = pressed ? key : 0;
+            if (!pressed && std::find(held_keys.begin(), held_keys.end(), key) != held_keys.end()) { return; }
+            fnPostKey(pressed ? 1 : 0, key);
         }
 
-        // Lets go of every key DOOM holds, for releases the keyboard hook never sees. (another application had the focus)
+        // Lets go of every key DOOM holds when it stops getting keys. (pause, stop, focus elsewhere)
+        // The keys are still down, so their repeats and release are swallowed instead of reaching the new focus.
         void ReleaseHeldKeys()
         {
-            for (int& key : held_keys) {
-                if (key) { fnPostKey(0, key); key = 0; }
+            for (size_t vk = 0; vk < held_keys.size(); ++vk) {
+                if (held_keys[vk]) {
+                    fnPostKey(0, held_keys[vk]);
+                    held_keys[vk] = 0;
+                    s_swallowed_keys[vk] = true;
+                }
             }
         }
 
@@ -209,11 +220,14 @@ namespace
             }
         }
 
+        // Frame bytes the document holds, without the last line end. (a document of `rows` lines)
+        size_t DocumentLength() const { return text_frame_buffer.empty() ? 0 : text_frame_buffer.size() - 1; }
+
         // Replaces the whole document with `text_frame_buffer` and drops every colour cell.
         void ReplaceWholeDocument()
         {
             Sci(SCI_SETTARGETRANGE, 0, Sci(SCI_GETLENGTH));
-            Sci(SCI_REPLACETARGET, text_frame_buffer.size(), reinterpret_cast<sptr_t>(text_frame_buffer.data()));
+            Sci(SCI_REPLACETARGET, DocumentLength(), reinterpret_cast<sptr_t>(text_frame_buffer.data()));
             if (s_block_indicator >= 0) {
                 Sci(SCI_SETINDICATORCURRENT, s_block_indicator);
                 Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
@@ -447,7 +461,7 @@ namespace
             }
         }
 
-        // Sets the view up again after a theme, Style Configurator or dark mode change.
+        // Sets the view up again after a theme, Style Configurator, dark mode or language change.
         // NOTE: A dark mode change sends two restyle notifications, so only what Notepad++ has really set again is taken over.
         void ReapplyAfterRestyle()
         {
@@ -455,10 +469,14 @@ namespace
             ApplyModeSetup();
         }
 
-        // Drops the colours and boxes of the last frame once DOOM stops, if its document is still in the view.
-        void ClearFrameDecorations()
+        // Hands the DOOM document back as plain editable text once DOOM stops, if it is still in the view.
+        // With undo collection on again, text typed into it later marks it modified, so closing it asks first.
+        void ReleaseFrameDocument()
         {
             if (Sci(SCI_GETDOCPOINTER) != doom_document) { return; }
+            Sci(SCI_SETREADONLY, FALSE);
+            Sci(SCI_SETUNDOCOLLECTION, TRUE);
+            Sci(SCI_EMPTYUNDOBUFFER);
             ClearStyles();
             if (s_block_indicator >= 0) {
                 Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
@@ -560,10 +578,10 @@ namespace
         {
             plugin_image_path = utils::get_current_module_image_path();
             resource_dir_path = plugin_image_path.parent_path();
-            LOG_DEBUG("plugin_image_path = %s", plugin_image_path.string().c_str());
-            LOG_DEBUG("resource_dir_path = %s", resource_dir_path.string().c_str());
+            LOG_DEBUG("plugin_image_path = %ls", plugin_image_path.c_str());
+            LOG_DEBUG("resource_dir_path = %ls", resource_dir_path.c_str());
 
-            hDoomMod = std::shared_ptr<std::remove_pointer_t<HMODULE>>(::LoadLibraryA((resource_dir_path / "MJDOOM.dll").string().c_str()), ::FreeLibrary);
+            hDoomMod = std::shared_ptr<std::remove_pointer_t<HMODULE>>(::LoadLibraryW((resource_dir_path / "MJDOOM.dll").c_str()), ::FreeLibrary);
             const auto getApiVersion = reinterpret_cast<mj_get_api_version_fn>(::GetProcAddress(hDoomMod.get(), "MJ_GetApiVersion"));
             const int apiVersion = getApiVersion ? getApiVersion() : -1;
             if (apiVersion == MJ_API_VERSION) {
@@ -588,6 +606,7 @@ public:
     {
         const mj_frame_t& frame = *frame_ptr;
         auto& ctx = *s_render_ctx;
+        if (ctx.Sci(SCI_GETDOCPOINTER) != ctx.doom_document) { return; }   // a view showing another document keeps it
         const double t_begin = QpcNowMs();
         ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, FALSE, 0);
         // NOTE: Only a zero event mask keeps the frame write silent.
@@ -595,6 +614,8 @@ public:
         // Each notification reaches Notepad++ and every plugin. (about 10 ms a frame for the fills alone)
         const sptr_t org_event_mask = ctx.Sci(SCI_GETMODEVENTMASK);
         ctx.Sci(SCI_SETMODEVENTMASK, 0);
+        // The document is read-only between frames, so keys, pastes and other plugins can't edit it.
+        ctx.Sci(SCI_SETREADONLY, FALSE);
         ctx.EnsureGrid();
         if (ctx.chosen_mode != ctx.render_mode) {
             ctx.SwitchRenderMode(ctx.chosen_mode);
@@ -603,6 +624,11 @@ public:
         const double t_converted = IsBlockMode(ctx.render_mode)
             ? _drawColorCells(frame)
             : _drawText(frame);
+        // NOTE: The view can still scroll, as "scroll beyond last line" lets it move past the frame's last row.
+        if (ctx.Sci(SCI_GETFIRSTVISIBLELINE) != 0) {
+            ctx.Sci(SCI_SETFIRSTVISIBLELINE, 0);
+        }
+        ctx.Sci(SCI_SETREADONLY, TRUE);
         ctx.Sci(SCI_SETMODEVENTMASK, static_cast<uptr_t>(org_event_mask));
         const double t_sci = QpcNowMs();
         ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, TRUE, 0);
@@ -661,13 +687,8 @@ private:
             // NOTE: The target is the whole document, not the frame size, as a stray edit may have changed its length.
             // (a target past the end makes Scintilla insert the frame without deleting anything)
             ctx.Sci(SCI_TARGETWHOLEDOCUMENT);
-            ctx.Sci(SCI_REPLACETARGETMINIMAL, ctx.text_frame_buffer.size(), reinterpret_cast<sptr_t>(ctx.text_frame_buffer.data()));
-            ctx.stats.sci_calls += 3;
-            // NOTE: The view can still scroll by a line, as the last line end leaves one line more than the grid.
-            if (ctx.Sci(SCI_GETFIRSTVISIBLELINE) != 0) {
-                ctx.Sci(SCI_SETFIRSTVISIBLELINE, 0);
-                ctx.stats.sci_calls++;
-            }
+            ctx.Sci(SCI_REPLACETARGETMINIMAL, ctx.DocumentLength(), reinterpret_cast<sptr_t>(ctx.text_frame_buffer.data()));
+            ctx.stats.sci_calls += 2;
         }
         if (IsStyledMode(mode)) {
             if (mode == RenderMode::Highlight && ctx.highlight_styles_dark != ctx.dark_background) {
@@ -675,7 +696,7 @@ private:
             }
             // One call styles the whole document; draw cost scales with the number of style runs.
             ctx.Sci(SCI_STARTSTYLING, 0, 0);
-            ctx.Sci(SCI_SETSTYLINGEX, ctx.style_bytes.size(), reinterpret_cast<sptr_t>(ctx.style_bytes.data()));
+            ctx.Sci(SCI_SETSTYLINGEX, ctx.DocumentLength(), reinterpret_cast<sptr_t>(ctx.style_bytes.data()));
             ctx.stats.sci_calls += 2;
         }
         if (mode == RenderMode::Backdrop) {
@@ -890,6 +911,10 @@ private:
          * Shift       : Run
          * Escape      : Open / Close Menu
          * Enter       : Select Menu Item
+         * Space       : Use
+         * Tab         : Automap
+         * Backspace   : Menu Back / Erase
+         * -/=         : Smaller / Larger View, Automap Zoom
          * F1          : Help Screen
          * Other letters and digits pass through as typed. (savegame names; no cheat gets through, as they all start with "id")
          */
@@ -923,6 +948,11 @@ private:
             case VK_ESCAPE:  key = MJ_KEY_ESCAPE; return true;
             case VK_SHIFT:   key = MJ_KEY_RSHIFT; return true;
             case VK_F1:      key = MJ_KEY_F1; return true;
+            case VK_SPACE:   key = ' '; return true;
+            case VK_TAB:     key = MJ_KEY_TAB; return true;
+            case VK_BACK:    key = MJ_KEY_BACKSPACE; return true;
+            case VK_OEM_MINUS: key = '-'; return true;
+            case VK_OEM_PLUS:  key = '='; return true;
             default:         break;
             }
         }
@@ -945,6 +975,17 @@ static bool IsEditingKey(const DWORD vk)
     }
 }
 
+// DOOM takes keys only while its view has the focus, so dialogs and panels keep theirs.
+// NOTE: Menus and window moves read keys while the focus stays on the view, so they count as elsewhere.
+static bool DoomTakesKeys()
+{
+    if (!s_render_ctx || !s_render_ctx->flag_update_frame || ::GetFocus() != s_render_ctx->active_scintilla_hwnd) { return false; }
+    GUITHREADINFO gui{};
+    gui.cbSize = sizeof(gui);
+    return !(::GetGUIThreadInfo(::GetCurrentThreadId(), &gui)
+        && (gui.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE | GUI_INMOVESIZE)) != 0);
+}
+
 // `WH_KEYBOARD` hook procedure on the Notepad++ UI thread. (not the global `WH_KEYBOARD_LL`)
 // https://learn.microsoft.com/ko-kr/windows/win32/winmsg/keyboardproc
 static LRESULT CALLBACK _KeyHookProc(
@@ -952,7 +993,8 @@ static LRESULT CALLBACK _KeyHookProc(
     const WPARAM wParam,
     const LPARAM lParam)
 {
-    if (nCode >= HC_ACTION)
+    // NOTE: `HC_NOREMOVE` reports a key a peek left in the queue, and the same key comes again with `HC_ACTION`.
+    if (nCode == HC_ACTION)
     {
         // https://learn.microsoft.com/ko-kr/windows/win32/winmsg/keyboardproc#lparam-in
         // https://learn.microsoft.com/ko-kr/windows/win32/inputdev/about-keyboard-input#keystroke-message-flags
@@ -965,23 +1007,34 @@ static LRESULT CALLBACK _KeyHookProc(
 
         bool bHandled = false;
 
-        // DOOM takes keys only while its view has the focus, so dialogs and panels keep theirs.
         // Ctrl and Alt combinations stay with Notepad++, as the key mapping passes neither modifier to DOOM.
-        const bool doomFocused = s_render_ctx && s_render_ctx->flag_update_frame && ::GetFocus() == s_render_ctx->active_scintilla_hwnd;
+        const bool doomFocused = DoomTakesKeys();
         const bool withModifier = ::GetKeyState(VK_CONTROL) < 0 || ::GetKeyState(VK_MENU) < 0;
-        if (!doomFocused && isKeyReleased && s_render_ctx && s_render_ctx->HeldKey(vkCode))
-        {
-            s_render_ctx->PostKey(vkCode, s_render_ctx->HeldKey(vkCode), false);
+
+        // After DOOM lets go of a key that is still down, its repeats and release go nowhere, and a fresh press counts again.
+        if (SwallowedKey(vkCode)) {
+            if (isKeyReleased) { SwallowedKey(vkCode) = false; bHandled = true; }
+            else if (wasKeyDown) { bHandled = true; }
+            else { SwallowedKey(vkCode) = false; }
         }
-        else if (doomFocused && (!withModifier || (isKeyReleased && s_render_ctx->HeldKey(vkCode))))
+        if (!bHandled && isKeyReleased)
         {
-            if (DoomEngine::processKeyEventForDoom(vkCode, !isKeyReleased))
+            // A release goes to DOOM only for a key it holds, wherever the focus is.
+            // Notepad++ saw every other key go down, so it gets the release too.
+            if (s_render_ctx && s_render_ctx->HeldKey(vkCode)) {
+                s_render_ctx->PostKey(vkCode, s_render_ctx->HeldKey(vkCode), false);
+                bHandled = doomFocused;
+            }
+        }
+        else if (!bHandled && doomFocused && !withModifier)
+        {
+            if (DoomEngine::processKeyEventForDoom(vkCode, true))
             {
                 bHandled = true;
             }
             else
             {
-                const bool isFirstKeyDown = !isKeyReleased && !wasKeyDown;
+                const bool isFirstKeyDown = !wasKeyDown;
                 switch (vkCode) {
                 case VK_OEM_PERIOD:
                     if (isFirstKeyDown) { s_render_ctx->StepRenderMode(1); }
@@ -1142,12 +1195,14 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
 
         break;
     }
+    case NPPN_LANGCHANGED:
     case NPPN_WORDSTYLESUPDATED:
     case NPPN_DARKMODECHANGED:
     {
         // A paused DOOM sets the view up again on resume anyway.
         if (s_render_ctx && s_render_ctx->flag_update_frame) {
             s_render_ctx->ReapplyAfterRestyle();
+            s_render_ctx->ShowRenderMode();     // a language change writes the language name over it
         }
         break;
     }
@@ -1241,9 +1296,18 @@ void PluginImpl::COMMAND_StartDOOM()
         if (std::error_code ec; !std::filesystem::exists(iwad, ec)) {
             iwad = ctx.resource_dir_path / "freedoom1.wad";
         }
-        LOG_DEBUG("IWAD = %s", iwad.string().c_str());
-        const std::string iwad_path = iwad.string();
-        const std::string config_dir = (std::filesystem::path(npp_config_dir) / "NppDOOM").string();
+        LOG_DEBUG("IWAD = %ls", iwad.c_str());
+        // The engine takes ANSI paths, and `string()` throws for a path outside the ANSI code page.
+        std::string iwad_path, config_dir;
+        try {
+            iwad_path = iwad.string();
+            config_dir = (std::filesystem::path(npp_config_dir) / "NppDOOM").string();
+        }
+        catch (const std::exception& e) {
+            LOG_DEBUG("no ANSI form of the IWAD or config path: %s", e.what());
+            PluginImpl::COMMAND_StopDOOM();
+            return;
+        }
 
         mj_host_t host{};
         host.present = &DoomEngine::Present;
@@ -1274,15 +1338,17 @@ void PluginImpl::COMMAND_StartDOOM()
 
             // A plugin pumping messages inside a frame's notifications would otherwise run the engine again from here.
             if (!s_render_ctx || !s_render_ctx->flag_update_frame || s_ticking) { return; }
-            // Keys released in another application never reach this thread's hook.
-            if (::GetFocus() != s_render_ctx->active_scintilla_hwnd) {
+            // Held keys go up as soon as DOOM stops taking keys, so their repeats don't reach a menu or another window.
+            if (!DoomTakesKeys()) {
                 s_render_ctx->ReleaseHeldKeys();
             }
             s_ticking = true;
             const bool running = s_render_ctx->fnTick() != 0;
             s_ticking = false;
-            if (!running) {
-                // The engine stopped for good (see `DoomEngine::OnExit`); the next Run DOOM loads a fresh DLL.
+            if (!running || s_stop_requested) {
+                // The engine stopped for good (see `DoomEngine::OnExit`), or a stop came during the tick.
+                // The next Run DOOM loads a fresh DLL.
+                s_stop_requested = false;
                 PluginImpl::COMMAND_StopDOOM();
             }
         });
@@ -1291,13 +1357,19 @@ void PluginImpl::COMMAND_StartDOOM()
 void PluginImpl::COMMAND_StopDOOM()
 {
     if (!s_render_ctx) { return; }
+    // Inside `MJ_Tick` the engine module is still on the stack, so the timer stops DOOM once the tick returns.
+    if (s_ticking) {
+        s_stop_requested = true;
+        return;
+    }
     LOG_DEBUG("----- STOP DOOM!!");
     auto& pluginInst = PluginImpl::instance();
     s_render_ctx->flag_update_frame = false;
     ::KillTimer(pluginInst.getNppData()._nppHandle, reinterpret_cast<UINT_PTR>(&pluginInst));
+    s_render_ctx->ReleaseHeldKeys();
     s_render_ctx->RestoreViewSettings();
     s_render_ctx->RestoreDoomViewSettings();
-    s_render_ctx->ClearFrameDecorations();
+    s_render_ctx->ReleaseFrameDocument();
     s_render_ctx->RestoreStatusBar();
     s_render_ctx.reset();
 }
