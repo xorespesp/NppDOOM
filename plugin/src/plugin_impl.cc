@@ -1247,7 +1247,7 @@ void PluginImpl::COMMAND_StartDOOM()
 
 
     // Renames the tab, which works only for untitled buffers.
-    // (`NPPM_SETUNTITLEDNAME` needs Notepad++ 8.6.9 or later)
+    // (`NPPM_SETUNTITLEDNAME` needs Notepad++ 8.6.8 or later)
     if (!::SendMessageW(nppData._nppHandle, NPPM_SETUNTITLEDNAME, (WPARAM)currScintillaBufferID, (LPARAM)L"NppDOOM")) {
         LOG_DEBUG("NPPM_SETUNTITLEDNAME failed, tab keeps its default name");
     }
@@ -1271,6 +1271,16 @@ void PluginImpl::COMMAND_StartDOOM()
     s_render_ctx->sci_fn = reinterpret_cast<SciFnDirect>(::SendMessageW(currScintillaHwnd, SCI_GETDIRECTFUNCTION, 0, 0));
     s_render_ctx->sci_ptr = static_cast<sptr_t>(::SendMessageW(currScintillaHwnd, SCI_GETDIRECTPOINTER, 0, 0));
     s_render_ctx->doom_document = s_render_ctx->Sci(SCI_GETDOCPOINTER);
+
+    // Frames are written with `SCI_REPLACETARGETMINIMAL`, from Scintilla 5.3.2 as shipped since Notepad++ 8.4.8.
+    // NOTE: Scintilla answers 0 to a message it doesn't know, so a one-space write into the new document tells.
+    s_render_ctx->Sci(SCI_TARGETWHOLEDOCUMENT);
+    if (s_render_ctx->Sci(SCI_REPLACETARGETMINIMAL, 1, reinterpret_cast<sptr_t>(" ")) != 1) {
+        LOG_DEBUG("SCI_REPLACETARGETMINIMAL unsupported, Notepad++ too old");
+        ::MessageBoxW(nppData._nppHandle, L"NppDOOM needs Notepad++ 8.4.8 or later.", kPluginName.data(), MB_OK | MB_ICONWARNING);
+        PluginImpl::COMMAND_StopDOOM();
+        return;
+    }
 
     if (s_block_indicator < 0) {
         int id_begin = 0;
