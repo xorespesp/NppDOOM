@@ -33,7 +33,7 @@ private:
     std::vector<std::byte> _data;   // the built-in IWAD, unpacked
 };
 
-// The first user IWAD in `folders`, else the built-in Freedoom. (nullopt when that can't be unpacked)
+// The first user IWAD in `folders`, else the built-in Freedoom. (`std::nullopt` when that can't be unpacked)
 // Throws for a path with no UTF-8 form.
-// NOTE: The engine keeps reading an in-memory IWAD, so the result has to outlive MJDOOM.dll.
+// NOTE: The result has to outlive MJDOOM.dll. (the engine keeps reading an in-memory IWAD)
 std::optional<SelectedIWADSource> FindIWAD(const IWADSearchFolders& folders);

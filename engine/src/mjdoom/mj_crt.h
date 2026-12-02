@@ -1,5 +1,5 @@
 //
-// Force-included into every engine file, so console output reaches the host `log` and `exit` stops only the engine.
+// Sends console output to the host `log` and makes `exit` stop only the engine. (force-included into every engine file)
 //
 #ifndef MJ_CRT_H
 #define MJ_CRT_H

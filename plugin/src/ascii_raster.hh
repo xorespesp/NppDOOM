@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
+#include <ranges>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -21,34 +24,63 @@ namespace ascii_raster
         uint8_t At(const int x, const int y) const noexcept { return pixels[static_cast<size_t>(y) * width + x]; }
     };
 
-    // Text frame that `FromGBuffer` writes, `cols` glyphs per row and rows `stride` bytes apart.
+    // Row `row` of a row-major array whose rows are `row_length` items long.
+    template <std::ranges::contiguous_range Items>
+    auto SliceRow(Items&& items, const int row_length, const int row)
+    {
+        return std::span(items).subspan(static_cast<size_t>(row) * static_cast<size_t>(row_length), static_cast<size_t>(row_length));
+    }
+
+    // Row-major text buffer, `cols` cells per row and rows `stride` bytes apart.
     struct TextGrid final
     {
         int cols{ 0 }, rows{ 0 }, stride{ 0 };
-        char* text{ nullptr };
+        std::span<char> text;
 
-        char* Row(const int y) const noexcept { return text + static_cast<size_t>(y) * stride; }
+        // The `cols` cells of row `row`, without its line end.
+        std::span<char> RowCells(const int row) const { return SliceRow(text, stride, row).first(static_cast<size_t>(cols)); }
     };
 
     // One frame's G-buffer from the engine. (layout in mjdoom.h)
     struct GBufferView final
     {
-        const uint16_t* surface{ nullptr };
-        const uint8_t* light{ nullptr };
-        const uint8_t* facing{ nullptr };
-        const mj_thing_t* things{ nullptr };
-        const mj_line_t* lines{ nullptr };
-        int thing_count{ 0 }, line_count{ 0 };
+        std::span<const uint16_t> surface;
+        std::span<const uint8_t> light, facing;
+        std::span<const mj_thing_t> things;
+        std::span<const mj_line_t> lines;
         int width{ MJ_FRAME_WIDTH }, height{ MJ_FRAME_HEIGHT };
 
-        uint16_t Surface(const int x, const int y) const noexcept { return surface[static_cast<size_t>(y) * width + x]; }
-        uint8_t Light(const int x, const int y) const noexcept { return light[static_cast<size_t>(y) * width + x]; }
-        uint8_t Facing(const int x, const int y) const noexcept { return facing[static_cast<size_t>(y) * width + x]; }
+        uint16_t Surface(const int x, const int y) const noexcept { return surface[Offset(x, y)]; }
+        uint8_t Light(const int x, const int y) const noexcept { return light[Offset(x, y)]; }
+        uint8_t Facing(const int x, const int y) const noexcept { return facing[Offset(x, y)]; }
+        size_t Offset(const int x, const int y) const noexcept { return static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x); }
     };
+
+    // A C array as a span, empty when `data` is `NULL`. (the engine leaves the G-buffer arrays `NULL` when it is off)
+    template <class T>
+    std::span<const T> SpanFromNullable(const T* const data, const int count)
+    {
+        return data ? std::span<const T>{ data, static_cast<size_t>(std::max(count, 0)) } : std::span<const T>{};
+    }
+
+    // The frame's pixels, 0x00RRGGBB (BGRA in memory).
+    inline std::span<const uint32_t> FrameRgbPixels(const mj_frame_t& frame)
+    {
+        return SpanFromNullable(frame.rgb, frame.width * frame.height);
+    }
 
     inline GBufferView FrameGBuffer(const mj_frame_t& frame)
     {
-        return { frame.surface, frame.light, frame.facing, frame.things, frame.lines, frame.thing_count, frame.line_count };
+        const int pixels = frame.width * frame.height;
+        return {
+            .surface = SpanFromNullable(frame.surface, pixels),
+            .light = SpanFromNullable(frame.light, pixels),
+            .facing = SpanFromNullable(frame.facing, pixels),
+            .things = SpanFromNullable(frame.things, frame.thing_count),
+            .lines = SpanFromNullable(frame.lines, frame.line_count),
+            .width = frame.width,
+            .height = frame.height,
+        };
     }
 
     using ToneLut = std::array<uint8_t, 256>;
@@ -63,21 +95,20 @@ namespace ascii_raster
     }
 
     // BT.601 luma of a BGRA buffer.
-    inline void ToGray(const uint32_t* bgra, const int width, const int height, GrayImage& out)
+    inline void ToGray(const std::span<const uint32_t> bgra, const int width, const int height, GrayImage& out)
     {
         out.Resize(width, height);
-        for (size_t i = 0, n = out.pixels.size(); i < n; ++i) {
-            const uint32_t p = bgra[i];
+        std::ranges::transform(bgra.first(out.pixels.size()), out.pixels.begin(), [](const uint32_t p) {
             const uint32_t b = p & 0xFF, g = (p >> 8) & 0xFF, r = (p >> 16) & 0xFF;
-            out.pixels[i] = static_cast<uint8_t>((r * 299 + g * 587 + b * 114 + 500) / 1000);
-        }
+            return static_cast<uint8_t>((r * 299 + g * 587 + b * 114 + 500) / 1000);
+        });
     }
 
     // Box filter over `channels` interleaved 8-bit values.
     // Each output pixel is the weighted average of the source area it covers, which also works for slight upscaling.
     inline void ResizeArea(
-        const uint8_t* src, const int src_w, const int src_h, const int channels,
-        const int dst_w, const int dst_h, uint8_t* dst)
+        const std::span<const uint8_t> src, const int src_w, const int src_h, const int channels,
+        const int dst_w, const int dst_h, const std::span<uint8_t> dst)
     {
         struct Tap { int src; float weight; };
         const auto make_taps = [](const int src_size, const int dst_size) {
@@ -96,24 +127,25 @@ namespace ascii_raster
         const auto taps_y = make_taps(src_h, dst_h);
 
         // horizontal pass into floats, then vertical pass into bytes
-        const size_t row_len = static_cast<size_t>(dst_w) * channels;
-        std::vector<float> tmp(static_cast<size_t>(src_h) * row_len);
+        const size_t channel_count = static_cast<size_t>(channels);
+        const int src_row_len = src_w * channels, row_len = dst_w * channels;
+        std::vector<float> tmp(static_cast<size_t>(src_h) * static_cast<size_t>(row_len));
         for (int y = 0; y < src_h; ++y) {
-            const uint8_t* s = src + static_cast<size_t>(y) * src_w * channels;
-            float* t = &tmp[static_cast<size_t>(y) * row_len];
+            const auto s = SliceRow(src, src_row_len, y);
+            const auto t = SliceRow(tmp, row_len, y);
             for (int x = 0; x < dst_w; ++x) {
-                for (int c = 0; c < channels; ++c) {
+                for (size_t c = 0; c < channel_count; ++c) {
                     float acc = 0.0f;
-                    for (const Tap& tap : taps_x[static_cast<size_t>(x)]) { acc += s[tap.src * channels + c] * tap.weight; }
-                    t[static_cast<size_t>(x) * channels + c] = acc;
+                    for (const Tap& tap : taps_x[static_cast<size_t>(x)]) { acc += s[static_cast<size_t>(tap.src) * channel_count + c] * tap.weight; }
+                    t[static_cast<size_t>(x) * channel_count + c] = acc;
                 }
             }
         }
         for (int y = 0; y < dst_h; ++y) {
-            uint8_t* d = dst + static_cast<size_t>(y) * row_len;
-            for (size_t i = 0; i < row_len; ++i) {
+            const auto d = SliceRow(dst, row_len, y);
+            for (size_t i = 0; i < d.size(); ++i) {
                 float acc = 0.0f;
-                for (const Tap& tap : taps_y[static_cast<size_t>(y)]) { acc += tmp[static_cast<size_t>(tap.src) * row_len + i] * tap.weight; }
+                for (const Tap& tap : taps_y[static_cast<size_t>(y)]) { acc += tmp[static_cast<size_t>(tap.src) * d.size() + i] * tap.weight; }
                 d[i] = static_cast<uint8_t>(std::clamp(acc + 0.5f, 0.0f, 255.0f));
             }
         }
@@ -122,10 +154,20 @@ namespace ascii_raster
     inline void ResizeArea(const GrayImage& src, const int dst_w, const int dst_h, GrayImage& dst)
     {
         dst.Resize(dst_w, dst_h);
-        ResizeArea(src.pixels.data(), src.width, src.height, 1, dst_w, dst_h, dst.pixels.data());
+        ResizeArea(src.pixels, src.width, src.height, 1, dst_w, dst_h, dst.pixels);
     }
 
-    // `ramp` goes from no ink to most ink; ink is light on a dark background, so the mapping flips with the theme.
+    // `ResizeArea` over BGRA pixels, each channel on its own.
+    inline void ResizeArea(
+        const std::span<const uint32_t> src, const int src_w, const int src_h,
+        const int dst_w, const int dst_h, const std::span<uint32_t> dst)
+    {
+        const std::span<const uint8_t> src_bytes{ reinterpret_cast<const uint8_t*>(src.data()), src.size_bytes() };
+        const std::span<uint8_t> dst_bytes{ reinterpret_cast<uint8_t*>(dst.data()), dst.size_bytes() };
+        ResizeArea(src_bytes, src_w, src_h, 4, dst_w, dst_h, dst_bytes);
+    }
+
+    // `ramp` goes from no ink to most ink, flipped on a dark background. (ink is light there)
     inline char RampGlyph(const std::string_view ramp, const float brightness, const bool dark_background)
     {
         const float ink = std::clamp(dark_background ? brightness : 1.0f - brightness, 0.0f, 1.0f);
@@ -135,7 +177,7 @@ namespace ascii_raster
     // Glyph for an edge running at `line_deg` (0..180 deg, y up), `low` when it sits in the lower half of the cell.
     inline char LineGlyph(const double line_deg, const bool low)
     {
-        // Glyphs are taller than wide, so `/` and `\` already cover fairly steep lines.
+        // `/` and `\` already cover fairly steep lines. (glyphs are taller than wide)
         if (line_deg < 20.0 || line_deg >= 160.0) { return low ? '_' : '-'; }
         if (line_deg < 75.0) { return '/'; }
         if (line_deg < 105.0) { return '|'; }
@@ -229,8 +271,8 @@ namespace ascii_raster
     });
     static_assert(kLookGlyphs.size() == static_cast<size_t>(Look::Count));
 
-    // Base text colour per look in the highlight mode, 0xRRGGBB for dark themes.
-    // (entities that matter in play, the held weapon and the exit; 0 = editor text colour)
+    // Base text colour per look, 0xRRGGBB for dark themes, 0 for the editor text colour.
+    // Hues go only to entities that matter in play, the held weapon and the exit.
     constexpr auto kLookColors = std::to_array<uint32_t>({
         0,          // Overlay
         0,          // Wall
@@ -263,7 +305,7 @@ namespace ascii_raster
     static_assert(kLookColors.size() == static_cast<size_t>(Look::Count));
 
     // Strength of that colour per look, from the editor background (0) to the full colour (1).
-    // (plain level surfaces and decorations dimmer than what matters in play, weapons by firepower)
+    // Plain level surfaces and decorations are dimmer than what matters in play, and weapons go by firepower.
     constexpr auto kLookTones = std::to_array<float>({
         1.0f,       // Overlay
         0.75f,      // Wall
@@ -305,11 +347,11 @@ namespace ascii_raster
     // Outside 2D parts no glyph repeats across kinds, except in `kTextureRamp`, which picks level fills by picture detail instead of kind.
     constexpr std::string_view kOverlayRamp{ " .`:_+*?%S#@" };
     constexpr std::string_view kWallRamp{ " '\"" };
-    constexpr std::string_view kFloorRamp{ ".," };              // no blank, so walkable floor always shows
+    constexpr std::string_view kFloorRamp{ ".," };              // no blank (walkable floor always shows)
     constexpr std::string_view kCeilingRamp{ " `" };
     constexpr std::string_view kHeldWeaponRamp{ " :;" };
     constexpr std::string_view kTextureRamp{ "`.,':;\"~^" };    // level fills with `EngineOptions::texture_detail`, no blank
-    constexpr float kTextureCurve{ 0.75f };                     // power on the toned brightness, so midtones reach the denser glyphs
+    constexpr float kTextureCurve{ 0.75f };                     // power on the toned brightness (for midtones to reach the denser glyphs)
     constexpr std::string_view kMonsterRamp{ "xXHM@" };
 
     constexpr float kSpriteCover{ 0.25f };                      // share of a cell a sprite needs to claim it
@@ -330,7 +372,7 @@ namespace ascii_raster
         constexpr bool IsExitSpecial(const uint16_t special) { return special == 11 || special == 51 || special == 52 || special == 124; }
     }
 
-    // Pickups go by sprite, as `P_TouchSpecialThing` tells them apart, everything else by its current flags.
+    // Pickups go by sprite, everything else by its current flags. (`P_TouchSpecialThing` tells pickups apart by sprite)
     inline Look ThingLook(const mj_thing_t& thing)
     {
         using namespace doom;
@@ -394,23 +436,40 @@ namespace ascii_raster
     {
         const unsigned index = static_cast<unsigned>(id & MJ_SURFACE_INDEX_MASK);
         switch (MJ_SURFACE_KIND(id)) {
-        case MJ_SURFACE_WALL:    return (gb.lines && index < static_cast<unsigned>(gb.line_count)) ? LineLook(gb.lines[index]) : Look::Wall;
+        case MJ_SURFACE_WALL:    return index < gb.lines.size() ? LineLook(gb.lines[index]) : Look::Wall;
         case MJ_SURFACE_FLOOR:   return Look::Floor;
         case MJ_SURFACE_CEILING: return Look::Ceiling;
         case MJ_SURFACE_SKY:     return Look::Sky;
-        case MJ_SURFACE_THING:   return (gb.things && index < static_cast<unsigned>(gb.thing_count)) ? ThingLook(gb.things[index]) : Look::Decoration;
+        case MJ_SURFACE_THING:   return index < gb.things.size() ? ThingLook(gb.things[index]) : Look::Decoration;
         case MJ_SURFACE_WEAPON:  return HeldLook(index);
         default:                 return Look::Overlay;
         }
     }
 
-    // G-buffer pixel range [begin, end) covered by text cell `i` out of `count` along one axis.
-    inline void CellSpan(const int i, const int count, const int size, int& begin, int& end)
+    // Pixels [begin, end) along one axis.
+    struct PixelRange final
     {
-        begin = i * size / count;
-        end = std::max(begin + 1, (i + 1) * size / count);
-        end = std::min(end, size);
-        begin = std::min(begin, end - 1);
+        int begin{ 0 }, end{ 0 };
+    };
+
+    // G-buffer pixels under one text cell.
+    struct PixelRect final
+    {
+        PixelRange x, y;
+    };
+
+    // Pixels covered by text cell `cell` out of `cell_count` along an axis `pixel_count` pixels long.
+    inline PixelRange CellPixelRange(const int cell, const int cell_count, const int pixel_count)
+    {
+        const int begin = cell * pixel_count / cell_count;
+        const int end = std::min(std::max(begin + 1, (cell + 1) * pixel_count / cell_count), pixel_count);
+        return { std::min(begin, end - 1), end };
+    }
+
+    // G-buffer pixels under the text cell at column `x`, row `y` of `grid`.
+    inline PixelRect CellPixelRect(const GBufferView& gb, const TextGrid& grid, const int x, const int y)
+    {
+        return { CellPixelRange(x, grid.cols, gb.width), CellPixelRange(y, grid.rows, gb.height) };
     }
 
     // What the G-buffer holds under one text cell.
@@ -422,12 +481,14 @@ namespace ascii_raster
         Look look{ Look::Overlay };         // what the cell shows, see `ReadCell`
     };
 
-    // Reads the G-buffer pixels [x0,x1) x [y0,y1) of one text cell.
-    // A sprite covering `kSpriteCover` of the cell claims it without the most pixels, so small sprites don't vanish.
+    // Reads the G-buffer pixels of one text cell.
+    // A sprite covering `kSpriteCover` of the cell claims it without the most pixels. (to keep small sprites from vanishing)
     // Monsters claim before other sprites.
-    inline CellInfo ReadCell(const GBufferView& gb, const int x0, const int x1, const int y0, const int y1)
+    inline CellInfo ReadCell(const GBufferView& gb, const PixelRect& rect)
     {
-        // Cells cover a handful of pixels, so a short linear table beats a hash map.
+        const auto [x0, x1] = rect.x;
+        const auto [y0, y1] = rect.y;
+        // A short linear table beats a hash map. (cells cover a handful of pixels)
         std::array<uint16_t, 64> ids{};
         std::array<int, 64> counts{};
         std::array<int, 64> light_sums{};
@@ -443,7 +504,7 @@ namespace ascii_raster
                     ids[n] = id;
                     counts[n] = 0;
                     light_sums[n] = 0;
-                    facings[n] = gb.facing ? gb.Facing(x, y) : uint8_t{ 0 };
+                    facings[n] = gb.facing.empty() ? uint8_t{ 0 } : gb.Facing(x, y);
                     ++n;
                 }
                 counts[k]++;
@@ -477,10 +538,11 @@ namespace ascii_raster
         return cell;
     }
 
-    // Outline glyph for G-buffer cell [x0,x1) x [y0,y1), or 0 if no two 3D surfaces meet in it.
-    // Each pixel boundary belongs to the cell of its left/upper pixel, so it is drawn once.
-    inline char BoundaryGlyph(const GBufferView& gb, const int x0, const int x1, const int y0, const int y1)
+    // Outline glyph for the pixels of one text cell, or 0 if no two 3D surfaces meet in it.
+    inline char BoundaryGlyph(const GBufferView& gb, const PixelRect& rect)
     {
+        const auto [x0, x1] = rect.x;
+        const auto [y0, y1] = rect.y;
         // DOOM pixels are 1.2 times taller than wide on a 4:3 screen.
         constexpr double kPixelAspect = 1.2;
 
@@ -493,6 +555,7 @@ namespace ascii_raster
             if ((MJ_SURFACE_KIND(a) == MJ_SURFACE_FLOOR) != (MJ_SURFACE_KIND(b) == MJ_SURFACE_FLOOR)) { ++floor_edges; }
         };
 
+        // Each pixel boundary belongs to the cell of its left/upper pixel. (no boundary is drawn twice)
         for (int y = y0; y < y1; ++y) {
             for (int x = x0; x < x1; ++x) {
                 const uint16_t id = gb.Surface(x, y);
@@ -534,103 +597,71 @@ namespace ascii_raster
         GrayImage cell_image;   // picture brightness per cell
         ResizeArea(frame, grid.cols, grid.rows, cell_image);
 
-        std::vector<CellInfo> cells(static_cast<size_t>(grid.cols) * grid.rows);
+        std::vector<CellInfo> cells(static_cast<size_t>(grid.cols) * static_cast<size_t>(grid.rows));
+        const auto cell_at = [&](const int x, const int y) -> CellInfo& { return SliceRow(cells, grid.cols, y)[static_cast<size_t>(x)]; };
         for (int y = 0; y < grid.rows; ++y) {
-            int y0 = 0, y1 = 0;
-            CellSpan(y, grid.rows, gb.height, y0, y1);
             for (int x = 0; x < grid.cols; ++x) {
-                int x0 = 0, x1 = 0;
-                CellSpan(x, grid.cols, gb.width, x0, x1);
-                cells[static_cast<size_t>(y) * grid.cols + x] = ReadCell(gb, x0, x1, y0, y1);
+                cell_at(x, y) = ReadCell(gb, CellPixelRect(gb, grid, x, y));
             }
         }
         if (looks) {
             looks->resize(cells.size());
-            std::transform(cells.begin(), cells.end(), looks->begin(), [](const CellInfo& cell) { return cell.look; });
+            std::ranges::transform(cells, looks->begin(), &CellInfo::look);
         }
         const auto is_monster = [&](const int x, const int y) {
-            return x >= 0 && y >= 0 && x < grid.cols && y < grid.rows && cells[static_cast<size_t>(y) * grid.cols + x].look == Look::Monster;
+            return x >= 0 && y >= 0 && x < grid.cols && y < grid.rows && cell_at(x, y).look == Look::Monster;
+        };
+
+        const auto glyph_of = [&](const int x, const int y) -> char {
+            const CellInfo& cell = cell_at(x, y);
+            const Look look = cell.look;
+            const char look_glyph = kLookGlyphs[static_cast<size_t>(look)];
+
+            uint8_t v = cell_image.At(x, y);
+            if (opt.tone) { v = (*opt.tone)[v]; }
+            const float image = v / 255.0f;
+
+            if (look == Look::Overlay) { return RampGlyph(kOverlayRamp, image, opt.dark_background); }
+            // Brightness starts at 0.3. (for monsters in the dark to show)
+            if (look == Look::Monster) { return RampGlyph(kMonsterRamp, 0.3f + 0.7f * image, opt.dark_background); }
+            if (IsSprite(look)) { return look_glyph; }
+            // Level cells next to a monster stay blank, which sets the monster apart from what is behind it.
+            if (!IsHeldWeapon(look) && (is_monster(x - 1, y) || is_monster(x + 1, y) || is_monster(x, y - 1) || is_monster(x, y + 1))) {
+                return ' ';
+            }
+            if (const char edge = BoundaryGlyph(gb, CellPixelRect(gb, grid, x, y))) { return edge; }
+            if (look_glyph) { return look_glyph; }
+            if (IsHeldWeapon(look)) { return RampGlyph(kHeldWeaponRamp, image, opt.dark_background); }
+
+            // Only walls, floors and ceilings are left. Light level 0 is the brightest of the 32 colormaps.
+            const float lit = 1.0f - std::min(cell.light, static_cast<float>(MJ_LIGHT_LEVELS - 1)) / (MJ_LIGHT_LEVELS - 1);
+            float shaded = lit * (1.0f - opt.texture_mix) + image * opt.texture_mix;
+            if (look == Look::Wall) {
+                // Walls darken as they turn away from the viewer. (to bring out corners)
+                // The squared, scaled-down curve leaves only the brightest walls at the densest glyph.
+                const float facing_cos = static_cast<float>(std::cos(cell.facing * (2.0 * std::numbers::pi / 256.0)));
+                shaded *= 0.5f + 0.5f * std::max(facing_cos, 0.0f);
+                shaded = 0.85f * shaded * shaded;
+            }
+            const std::string_view ramp = (look == Look::Wall) ? kWallRamp : (look == Look::Floor) ? kFloorRamp : kCeilingRamp;
+            const char glyph = RampGlyph(ramp, shaded, opt.dark_background);
+            // Lighting decides whether a level cell shows at all, the picture brightness then its glyph.
+            return (opt.texture_detail && glyph != ' ') ? RampGlyph(kTextureRamp, std::pow(image, kTextureCurve), opt.dark_background) : glyph;
         };
 
         for (int y = 0; y < grid.rows; ++y) {
-            int y0 = 0, y1 = 0;
-            CellSpan(y, grid.rows, gb.height, y0, y1);
-            char* row = grid.Row(y);
-
+            const std::span<char> row = grid.RowCells(y);
             for (int x = 0; x < grid.cols; ++x) {
-                int x0 = 0, x1 = 0;
-                CellSpan(x, grid.cols, gb.width, x0, x1);
-                const CellInfo& cell = cells[static_cast<size_t>(y) * grid.cols + x];
-                const Look look = cell.look;
-                const char look_glyph = kLookGlyphs[static_cast<size_t>(look)];
-
-                uint8_t v = cell_image.At(x, y);
-                if (opt.tone) { v = (*opt.tone)[v]; }
-                const float image = v / 255.0f;
-
-                if (look == Look::Overlay) {
-                    row[x] = RampGlyph(kOverlayRamp, image, opt.dark_background);
-                    continue;
-                }
-                if (look == Look::Monster) {
-                    // Brightness starts at 0.3, so monsters in the dark still show.
-                    row[x] = RampGlyph(kMonsterRamp, 0.3f + 0.7f * image, opt.dark_background);
-                    continue;
-                }
-                if (IsSprite(look)) {
-                    row[x] = look_glyph;
-                    continue;
-                }
-                // Level cells next to a monster stay blank, which sets the monster apart from what is behind it.
-                if (!IsHeldWeapon(look) && (is_monster(x - 1, y) || is_monster(x + 1, y) || is_monster(x, y - 1) || is_monster(x, y + 1))) {
-                    row[x] = ' ';
-                    continue;
-                }
-
-                const char edge = BoundaryGlyph(gb, x0, x1, y0, y1);
-                if (edge) {
-                    row[x] = edge;
-                    continue;
-                }
-                if (look_glyph) {
-                    row[x] = look_glyph;
-                    continue;
-                }
-
-                // Light level 0 is the brightest of the 32 colormaps.
-                const float lit = 1.0f - std::min(cell.light, static_cast<float>(MJ_LIGHT_LEVELS - 1)) / (MJ_LIGHT_LEVELS - 1);
-                float shaded = lit * (1.0f - opt.texture_mix) + image * opt.texture_mix;
-                if (look == Look::Wall) {
-                    // Walls darken as they turn away from the viewer, so corners show.
-                    // The squared, scaled-down curve leaves only the brightest walls at the densest glyph.
-                    const float facing_cos = static_cast<float>(std::cos(cell.facing * (2.0 * std::numbers::pi / 256.0)));
-                    shaded *= 0.5f + 0.5f * std::max(facing_cos, 0.0f);
-                    shaded = 0.85f * shaded * shaded;
-                    row[x] = RampGlyph(kWallRamp, shaded, opt.dark_background);
-                }
-                else if (look == Look::Floor) {
-                    row[x] = RampGlyph(kFloorRamp, shaded, opt.dark_background);
-                }
-                else if (look == Look::Ceiling) {
-                    row[x] = RampGlyph(kCeilingRamp, shaded, opt.dark_background);
-                }
-                else {
-                    row[x] = RampGlyph(kHeldWeaponRamp, image, opt.dark_background);
-                    continue;
-                }
-                // Lighting decides whether a level cell shows at all, the picture brightness then its glyph.
-                if (opt.texture_detail && row[x] != ' ') {
-                    row[x] = RampGlyph(kTextureRamp, std::pow(image, kTextureCurve), opt.dark_background);
-                }
+                row[static_cast<size_t>(x)] = glyph_of(x, y);
             }
         }
     }
 
-    // Surface debug view colour of one cell as 0xBBGGRR, or `false` for 2D parts. (walls, floors and ceilings as a view-space normal map, the rest by look)
-    inline bool DebugCellColor(const GBufferView& gb, const int x0, const int x1, const int y0, const int y1, uint32_t& bgr)
+    // Surface debug view colour of one cell as 0xBBGGRR, none for 2D parts. (walls, floors and ceilings as a view-space normal map, the rest by look)
+    inline std::optional<uint32_t> DebugCellColor(const GBufferView& gb, const PixelRect& rect)
     {
-        const CellInfo cell = ReadCell(gb, x0, x1, y0, y1);
-        if (cell.look == Look::Overlay) { return false; }
+        const CellInfo cell = ReadCell(gb, rect);
+        if (cell.look == Look::Overlay) { return std::nullopt; }
 
         double r = 0.0, g = 0.0, b = 0.0;
         if (cell.look == Look::Monster) { r = 0.70; g = 0.05; b = 0.05; }
@@ -652,10 +683,9 @@ namespace ascii_raster
             g = lift(rgb ? ((rgb >> 8) & 0xFF) / 255.0 : 1.0);
             b = lift(rgb ? (rgb & 0xFF) / 255.0 : 1.0);
         }
-        const double shade = BoundaryGlyph(gb, x0, x1, y0, y1) ? 0.6 : 1.0;
+        const double shade = BoundaryGlyph(gb, rect) ? 0.6 : 1.0;
         const auto channel = [shade](const double c) { return static_cast<uint32_t>(std::clamp(c * shade * 255.0 + 0.5, 0.0, 255.0)); };
-        bgr = channel(r) | (channel(g) << 8) | (channel(b) << 16);
-        return true;
+        return channel(r) | (channel(g) << 8) | (channel(b) << 16);
     }
 
     // --- True colour modes ---
@@ -671,7 +701,7 @@ namespace ascii_raster
     };
 
     constexpr double kTrueSaturation{ 1.6 };    // Doom's palette is muted; this brings its reds, browns and greens out
-    constexpr double kTrueMinPeak{ 110.0 };     // floor of the brightest channel, so dark cells still show on black
+    constexpr double kTrueMinPeak{ 110.0 };     // floor of the brightest channel (for dark cells to show on black)
     constexpr double kTrueLiftGamma{ 0.45 };    // brightness curve the ink follows
 
     // Ink of a cell for the true colour modes, from the cell's average picture colour as BGRA.
@@ -686,7 +716,7 @@ namespace ascii_raster
         const size_t luma = static_cast<size_t>((r0 * 299.0 + g0 * 587.0 + b0 * 114.0) / 1000.0);
         const double peak = std::max({ r, g, b });
         if (peak <= 0.0) {
-            // A black cell has no hue to lift, so it gets grey ink at `kTrueMinPeak` instead of black on black.
+            // Grey ink at `kTrueMinPeak` instead of black on black. (a black cell has no hue to lift)
             const int ink = static_cast<int>((kTrueMinPeak * (kCubeLevels - 1) + 127.5) / 255.0);
             return { ink, ink, ink };
         }
@@ -699,38 +729,37 @@ namespace ascii_raster
 
     // Cube colour index per byte of `grid` for the true colour modes, given the average picture colour per cell.
     // Blanks and line ends take the colour before them in the row, as each colour change costs Scintilla a draw call.
-    inline void TrueColorRuns(const TextGrid& grid, const uint32_t* cell_bgra, std::vector<uint8_t>& out)
+    inline void TrueColorRuns(const TextGrid& grid, const std::span<const uint32_t> cell_bgra, std::vector<uint8_t>& out)
     {
         out.assign(static_cast<size_t>(grid.rows) * static_cast<size_t>(grid.stride), 0);
         for (int y = 0; y < grid.rows; ++y) {
-            const char* row = grid.Row(y);
-            uint8_t* colors = &out[static_cast<size_t>(y) * static_cast<size_t>(grid.stride)];
+            const std::span<const char> row = grid.RowCells(y);
+            const auto cells = SliceRow(cell_bgra, grid.cols, y);
+            const auto colors = SliceRow(out, grid.stride, y);
             uint8_t current = 0;
-            for (int x = 0; x < grid.cols; ++x) {
-                if (row[x] != ' ') {
-                    const uint32_t bgra = cell_bgra[static_cast<size_t>(y) * static_cast<size_t>(grid.cols) + static_cast<size_t>(x)];
-                    current = static_cast<uint8_t>(TrueColorOf(bgra).Index());
-                }
+            for (size_t x = 0; x < row.size(); ++x) {
+                if (row[x] != ' ') { current = static_cast<uint8_t>(TrueColorOf(cells[x]).Index()); }
                 colors[x] = current;
             }
-            for (int x = grid.cols; x < grid.stride; ++x) { colors[x] = current; }
+            std::ranges::fill(colors.subspan(row.size()), current);
         }
     }
 
-    constexpr double kBackdropLiftGamma{ 0.5 };    // raises dark colours, so dim and far walls keep a backdrop
+    constexpr double kBackdropLiftGamma{ 0.5 };    // raises dark colours (for a backdrop behind dim and far walls)
     constexpr double kBackdropScale{ 0.45 };       // keeps the backdrop well below the glyphs drawn on it
 
-    // Backdrop of a cell for the backdrop mode as 0xBBGGRR, or `false` for cells left black.
+    // Backdrop of a cell for the backdrop mode as 0xBBGGRR, none for cells left black.
     // The level gets its picture colour lifted, darkened and snapped to steps of 17, which leaves 7 levels per channel. (the rest stays on black)
-    inline bool BackdropColor(const Look look, const uint32_t bgra, uint32_t& bgr)
+    inline std::optional<uint32_t> BackdropColor(const Look look, const uint32_t bgra)
     {
         static const ToneLut lift = MakeGammaLut(kBackdropLiftGamma);
         if (look != Look::Wall && look != Look::Floor && look != Look::Ceiling && look != Look::Usable && look != Look::Exit) {
-            return false;
+            return std::nullopt;
         }
         const auto dim = [](const uint32_t c) { return static_cast<uint32_t>(lift[c] * kBackdropScale) / 17 * 17; };
-        bgr = dim((bgra >> 16) & 0xFF) | (dim((bgra >> 8) & 0xFF) << 8) | (dim(bgra & 0xFF) << 16);
-        return bgr != 0;
+        const uint32_t bgr = dim((bgra >> 16) & 0xFF) | (dim((bgra >> 8) & 0xFF) << 8) | (dim(bgra & 0xFF) << 16);
+        if (bgr == 0) { return std::nullopt; }
+        return bgr;
     }
 
 } // namespace ascii_raster

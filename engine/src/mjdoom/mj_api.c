@@ -34,7 +34,6 @@ int MJ_GetApiVersion(void)
 }
 
 // UTF-8 path of the module MJDOOM is built into, as Doom's file functions expect. (a DLL, or the host executable when linked in)
-// As `argv[0]` it anchors Doom's exe-relative lookups. (IWADs, autoload)
 static char *ModulePath(void)
 {
     HMODULE module = NULL;
@@ -82,11 +81,11 @@ int MJ_Create(const mj_host_t *host, const mj_options_t *opts)
     MJ_Options.argv = NULL;
 
     // Doom reads `myargv` for the whole session (`M_CheckParm`), so it owns copies of every string.
-    // An IWAD file goes in as `-iwad`, while the in-memory one is picked up by `D_FindIWAD` without it.
     const int extra = (opts->argv != NULL && opts->argc > 0) ? opts->argc : 0;
     myargc = 0;
     myargv = malloc((3 + extra) * sizeof(char *));
-    myargv[myargc++] = ModulePath();
+    myargv[myargc++] = ModulePath();    // IWAD search and `exedir` start from `argv[0]`
+    // An IWAD file goes in as `-iwad`, while the in-memory one is picked up by `D_FindIWAD` without it.
     if (opts->iwad_path != NULL)
     {
         myargv[myargc++] = M_StringDuplicate("-iwad");
@@ -123,7 +122,7 @@ void MJ_PostKey(int pressed, int key, int ch)
     const unsigned int next = (key_write + 1) % KEY_QUEUE_SIZE;
     if (next == key_read)
     {
-        return;     // full: drop rather than overwrite unread events
+        return;     // drops the new event when full, keeping unread ones
     }
     key_queue[key_write].pressed = pressed;
     key_queue[key_write].key = key;

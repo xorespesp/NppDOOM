@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include <mutex>
 #include <array>
+#include <cassert>
 #include <exception>
 #include <format>
 #include <functional>
@@ -80,8 +81,6 @@ namespace utils
     private:
         simple_logger() = default;
         ~simple_logger() = default;
-
-        // non-copyable
         simple_logger(const simple_logger&) = delete;
         simple_logger& operator= (const simple_logger&) = delete;
 
@@ -91,7 +90,6 @@ namespace utils
             return inst_;
         }
 
-        // `std::format` syntax, checked against the arguments at compile time.
         template <typename... _Args>
         void log(
             const std::source_location& src_loc,
@@ -135,9 +133,13 @@ namespace utils
             const level /*lv*/,
             const std::wstring_view msg)
         {
-            // Source file names are ASCII, so widening each byte is enough.
             const std::string_view file = file_name(src_loc);
-            const std::wstring s = std::format(L"| {}:{} | TID 0x{:X} | {}\n", std::wstring(file.begin(), file.end()), src_loc.line(), ::GetCurrentThreadId(), msg);
+            const std::wstring s = std::format(L"| {}:{} | TID 0x{:X} | {}\n"
+                , std::wstring(file.begin(), file.end()) // Widening each byte is enough. (source file names are ASCII)
+                , src_loc.line()
+                , ::GetCurrentThreadId()
+                , msg
+            );
 
             std::unique_lock lk{ _mtx };
             ::OutputDebugStringW(s.c_str());
@@ -145,44 +147,44 @@ namespace utils
 
     }; // class
 
-    // Exception barriers for code called through C (Win32 callbacks, C API callbacks, DLL exports),
-    // which no exception may unwind through. Modeled on C++/WinRT's `catch (...) { return to_hresult(); }`.
+    // Keeps exceptions from leaving code called through C, and reports each one it stops to `handler`.
+    // No exception may unwind through the C caller of a Win32 callback, C API callback or DLL export.
+    struct exception_guard final {
+    public:
+        using handler_type = void (*)(std::string_view where, std::string_view what) noexcept;
 
-    using caught_exception_handler_t = void (*)(std::string_view where, std::string_view what) noexcept;
+    public:
+        // Call only inside a catch block.
+        void report_exception(const std::string_view where, const std::exception_ptr& exception) const noexcept
+        {
+            assert(exception && "pass std::current_exception() inside a catch block");
+            if (!exception) { return; }     // nothing failed
 
-    inline void log_caught_exception(const std::string_view where, const std::string_view what) noexcept
-    {
-        try { LOG_ERROR("exception in {}: {}", where, what); } catch (...) {}
-    }
+            try { std::rethrow_exception(exception); }
+            catch (const std::exception& e) { handler(where, e.what()); }
+            catch (...) { handler(where, "unknown exception"); }
+        }
 
-    // Receives every exception a barrier stops. Must not throw.
-    inline caught_exception_handler_t caught_exception_handler = &log_caught_exception;
+        template <class Fn>
+        std::invoke_result_t<Fn&> invoke(const std::string_view where, std::invoke_result_t<Fn&> fallback, Fn&& fn) const noexcept
+        {
+            try { return std::invoke(fn); }
+            catch (...) { report_exception(where, std::current_exception()); return fallback; }
+        }
 
-    // Call only inside a catch block.
-    inline void handle_caught_exception(const std::string_view where) noexcept
-    {
-        std::string_view what = "unknown exception";
-        try { throw; }
-        catch (const std::exception& e) { what = e.what(); }    // stays valid while the caller's handler is active
-        catch (...) {}
-        caught_exception_handler(where, what);
-    }
+        template <class Fn>
+            requires std::is_void_v<std::invoke_result_t<Fn&>>
+        void invoke(const std::string_view where, Fn&& fn) const noexcept
+        {
+            try { std::invoke(fn); }
+            catch (...) { report_exception(where, std::current_exception()); }
+        }
 
-    // Runs `fn`, turning an exception that escapes it into the handler call and `fallback`.
-    template <class Fn>
-    std::invoke_result_t<Fn&> invoke_guarded(const std::string_view where, std::invoke_result_t<Fn&> fallback, Fn&& fn) noexcept
-    {
-        try { return std::invoke(fn); }
-        catch (...) { handle_caught_exception(where); return fallback; }
-    }
-
-    template <class Fn>
-        requires std::is_void_v<std::invoke_result_t<Fn&>>
-    void invoke_guarded(const std::string_view where, Fn&& fn) noexcept
-    {
-        try { std::invoke(fn); }
-        catch (...) { handle_caught_exception(where); }
-    }
+    public:
+        handler_type handler{ [](const std::string_view where, const std::string_view what) noexcept {
+            try { LOG_ERROR("exception in {}: {}", where, what); } catch (...) {}
+        } };
+    };
 
     static inline HMODULE get_current_module_handle()
     {
@@ -216,7 +218,6 @@ namespace utils
         void operator()(const HMODULE mod) const noexcept { ::FreeLibrary(mod); }
     };
 
-    // A loaded module, unloaded when its one owner goes.
     using unique_module = std::unique_ptr<std::remove_pointer_t<HMODULE>, module_deleter>;
 
     // Null when loading fails.
@@ -224,5 +225,13 @@ namespace utils
     {
         return unique_module{ ::LoadLibraryW(path.c_str()) };
     }
+
+    struct hook_deleter final
+    {
+        void operator()(const HHOOK hook) const noexcept { ::UnhookWindowsHookEx(hook); }
+    };
+
+    // An installed Windows hook, removed when its one owner goes.
+    using unique_hook = std::unique_ptr<std::remove_pointer_t<HHOOK>, hook_deleter>;
 
 } // namespace

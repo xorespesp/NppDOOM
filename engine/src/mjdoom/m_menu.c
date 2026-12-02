@@ -74,7 +74,7 @@ int			showMessages = 1;
 // Blocky mode, has default, 0 = high, 1 = normal
 int			detailLevel = 0;
 #ifdef MJDOOM
-int			screenblocks = 10;	// full-width view: hosts often render at low resolution; a saved setting still wins
+int			screenblocks = 10;	// full-width view unless a saved setting says otherwise (hosts often render at low resolution)
 #else
 int			screenblocks = 9;
 #endif

@@ -1,5 +1,6 @@
 #pragma once
 #include "npp/PluginInterface.h" // All difinitions of plugin interface
+#include "utils.hh"
 
 #include <array>
 #include <memory>
@@ -108,4 +109,11 @@ public:
     static void COMMAND_ResumeDOOM();
     static void COMMAND_About();
 
+public:
+    // Every caught exception ends up here
+    static void OnCaughtException(std::string_view where, std::string_view what) noexcept;
+
 }; // class
+
+// Guards every entry point that Notepad++, Windows or the engine calls through C.
+inline constexpr utils::exception_guard kExceptionGuard{ &PluginImpl::OnCaughtException };

@@ -391,7 +391,7 @@ void R_DrawPlanes (void)
 	if (pl->minx > pl->maxx)
 	    continue;
 #ifdef MJDOOM
-	// Flats are keyed by height only, so just height steps (stairs, ledges) become outlines.
+	// Flats are keyed by height only, so just height steps (stairs, ledges) separate them.
 	if (pl->picnum == skyflatnum)
 	    MJ_CurrentSurface = MJ_SURFACE_ID(MJ_SURFACE_SKY, 0);
 	else

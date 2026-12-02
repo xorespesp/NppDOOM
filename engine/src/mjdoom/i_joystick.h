@@ -20,7 +20,7 @@
 #define __I_JOYSTICK__
 
 #ifdef MJDOOM
-#define SDL_CONTROLLER_BUTTON_MAX 21    // Ref: SDL 2.0.14+; only numbers the trigger buttons below
+#define SDL_CONTROLLER_BUTTON_MAX 21    // ref: SDL 2.0.14+, used only to number the trigger buttons below
 #else
 #include "SDL_gamecontroller.h"
 #endif

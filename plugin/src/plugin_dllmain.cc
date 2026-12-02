@@ -33,7 +33,7 @@ BOOL APIENTRY DllMain(
 //
 
 extern "C" __declspec(dllexport) void setInfo(NppData notpadPlusData) {
-	utils::invoke_guarded("plugin init", [&] {
+	kExceptionGuard.invoke("plugin init", [&] {
 		auto& pluginInst{ PluginImpl::instance() };
 		pluginInst.setNppData(notpadPlusData);
 		pluginInst.pluginInit();
@@ -50,7 +50,7 @@ extern "C" __declspec(dllexport) FuncItem* getFuncsArray(int* const pNumOfFuncs)
 }
 
 extern "C" __declspec(dllexport) void beNotified(SCNotification* const pNotify) {
-	utils::invoke_guarded("notification", [&] {
+	kExceptionGuard.invoke("notification", [&] {
 		PluginImpl::instance().processNppNotifcation(*pNotify);
 		switch (pNotify->nmhdr.code) {
 		case NPPN_SHUTDOWN:
@@ -63,7 +63,9 @@ extern "C" __declspec(dllexport) void beNotified(SCNotification* const pNotify) 
 }
 
 extern "C" __declspec(dllexport) LRESULT messageProc(UINT uMsg, WPARAM wParam, LPARAM lParam) {
-	return utils::invoke_guarded("message", LRESULT{ TRUE }, [&] { return PluginImpl::instance().processNppMessage(uMsg, wParam, lParam); });
+	return kExceptionGuard.invoke("message", LRESULT{ TRUE }, [&] { 
+		return PluginImpl::instance().processNppMessage(uMsg, wParam, lParam);
+	});
 }
 
 extern "C" __declspec(dllexport) BOOL isUnicode() {

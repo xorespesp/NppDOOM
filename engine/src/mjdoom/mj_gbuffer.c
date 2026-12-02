@@ -74,10 +74,10 @@ static void RecordColumn(void)
     }
 }
 
-// `R_DrawSpanLow` has already doubled `ds_x1`/`ds_x2` in place, and each of its samples is 2 px wide.
 static void RecordSpan(void)
 {
     const uint8_t light = LightLevelOf(ds_colormap);
+    // `R_DrawSpanLow` has already doubled `ds_x1`/`ds_x2` in place, and each of its samples is 2 px wide.
     const int x_end = ds_x2 + (1 << detailshift) - 1;
 
     for (int x = ds_x1; x <= x_end; ++x)

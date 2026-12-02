@@ -2,8 +2,8 @@
 // MJDOOM public API
 // a headless Doom engine that hands every rendered frame to a host. Hosts link it in, or load MJDOOM.dll and resolve the `MJ_*` exports below.
 //
-// NOTE: One engine per process; Doom keeps its state in globals, so starting again needs a fresh module. (reload the DLL, or a new process when linked in)
-//       thread-unsafe: call every `MJ_*` function from the same thread.
+// NOTE: One engine per process, started again only from a fresh module. (Doom keeps its state in globals; reload the DLL, or start a new process when linked in)
+//       Call every `MJ_*` function from the same thread. (thread-unsafe)
 //
 #ifndef MJDOOM_H
 #define MJDOOM_H
@@ -35,7 +35,7 @@ enum
 {
     MJ_SURFACE_NONE    = 0,     // not drawn by the 3D view, or drawn over by 2D code (HUD, menus, wipes)
     MJ_SURFACE_WALL    = 1,     // index: linedef, see `mj_frame_t::lines`
-    MJ_SURFACE_FLOOR   = 2,     // index: plane height, so only height steps separate floors
+    MJ_SURFACE_FLOOR   = 2,     // index: plane height (so only height steps separate floors)
     MJ_SURFACE_CEILING = 3,     // index: plane height
     MJ_SURFACE_SKY     = 4,
     MJ_SURFACE_THING   = 5,     // index: vissprite of this frame (not stable across frames), see `mj_frame_t::things`
@@ -45,7 +45,7 @@ enum
 // Wall facing = direction of a wall's normal relative to the view, in 1/256 turns.
 // 0 points at the viewer, 64 to the right of the screen, 192 to the left. Other surfaces hold 0.
 
-// Light level = index of the colormap a pixel was shaded with: 0 brightest .. 31 darkest, 32 invulnerability.
+// Light level = index of the colormap a pixel was shaded with: 0 brightest .. 31 darkest, 32 invulnerability. Shadow (fuzz) pixels get 16.
 #define MJ_LIGHT_LEVELS 32
 
 // The thing behind a sprite, in Doom's own numbering; the host decides what it means.
@@ -53,7 +53,7 @@ typedef struct mj_thing
 {
     uint16_t type;          // `mobjtype_t` (`MT_*`)
     uint16_t sprite;        // `spritenum_t` (`SPR_*`)
-    uint32_t flags;         // `MF_*` flags as they are now, so a dead monster reads as a corpse
+    uint32_t flags;         // `MF_*` flags as they are now (so a dead monster reads as a corpse)
 } mj_thing_t;
 
 // A linedef, in Doom's own numbering.
@@ -81,7 +81,7 @@ typedef struct mj_frame
     const uint8_t*  facing;         // G-buffer wall facing per pixel, `NULL` unless enabled
     const mj_thing_t* things;       // G-buffer thing per vissprite index, `NULL` unless enabled
     const mj_line_t*  lines;        // G-buffer line per linedef index, `NULL` unless enabled
-    int thing_count, line_count;
+    int thing_count, line_count;    // 0 when the G-buffer is off
 } mj_frame_t;
 
 typedef struct mj_host
@@ -91,7 +91,8 @@ typedef struct mj_host
     // Required. Called once per rendered frame; the buffers are only valid during the call.
     void (*present)(void* user, const mj_frame_t* frame);
 
-    // The engine stopped for good. (quit from the menu: code 0, fatal error: code -1 and a message valid during the call)
+    // Optional. The engine stopped for good, `code` 0 for a quit from the menu or -1 for a fatal error.
+    // `message` is the error text, valid during the call, and `NULL` for a quit.
     // `MJ_Tick` returns 0 from then on; starting again needs a fresh module.
     void (*on_exit)(void* user, int code, const mj_u8char_t* message);
 
@@ -99,10 +100,10 @@ typedef struct mj_host
     uint32_t (*ticks_ms)(void* user);
     void (*sleep_ms)(void* user, uint32_t ms);
 
-    // Optional.
+    // Optional. `title` is never `NULL`, valid during the call.
     void (*set_title)(void* user, const mj_u8char_t* title);
 
-    // Optional, `NULL` keeps `stdout` / `stderr`. One console line without the newline, valid during the call.
+    // Optional, `NULL` keeps `stdout` / `stderr`. One console line without the newline, never `NULL`, valid during the call.
     void (*log)(void* user, int level, const mj_u8char_t* line);
 } mj_host_t;
 
@@ -159,7 +160,7 @@ typedef struct mj_options
 int MJ_GetApiVersion(void);
 
 // Loads the IWAD and sets up the game; frames come from `MJ_Tick`. Returns 0 on failure. (startup errors also go to `on_exit`)
-// `host` and `opts` are copied with their strings, so only `iwad_data` must outlive this call.
+// Only `iwad_data` must outlive this call. (`host` and `opts` are copied with their strings)
 int MJ_Create(const mj_host_t* host, const mj_options_t* opts);
 
 // Sleeps (`sleep_ms`) until a game tic is due, runs the due tics and presents a frame. Returns 0 once the engine has stopped.

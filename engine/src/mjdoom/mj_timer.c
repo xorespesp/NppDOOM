@@ -32,7 +32,7 @@ void I_Sleep(int ms)
 void I_WaitVBL(int count)
 {
     (void)count;
-    // Doom waits here for the quit sound to play out. MJDOOM has no sound for now, so skip this
+    // Skips Doom's wait for the quit sound to play out. (MJDOOM has no sound for now)
     //I_Sleep((count * 1000) / 70);
 }
 

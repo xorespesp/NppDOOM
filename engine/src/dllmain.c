@@ -1,6 +1,5 @@
 #include <windows.h>
 
-// Static CRT: keep the thread notifications. (no `DisableThreadLibraryCalls`)
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)
 {
     (void)module;

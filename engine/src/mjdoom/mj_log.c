@@ -25,7 +25,7 @@ typedef struct
 
 static pending_line_t pending[2];   // 0: `stdout`, 1: `stderr`
 
-// -1 keeps the real output: files, or every stream when the host has no `log`.
+// Slot in `pending` for `stream`, or -1 for output that stays real. (files, and every stream when the host has no `log`)
 static int StreamIndex(FILE *stream)
 {
     if (MJ_Host.log == NULL)
@@ -187,7 +187,7 @@ int MJ_Putchar(int c)
     return (unsigned char)c;
 }
 
-// Redirected streams are line-assembled, nothing to flush.
+// Flushes real output only. (redirected streams are assembled line by line)
 int MJ_Fflush(FILE *stream)
 {
     if (stream != NULL && StreamIndex(stream) >= 0)
