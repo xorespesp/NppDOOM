@@ -35,8 +35,6 @@ target_link_options(${BUILD_OPTIONS_TARGET_NAME} INTERFACE
 add_subdirectory(engine)
 add_subdirectory(plugin)
 
-install(FILES "resources/freedoom/freedoom1.wad" DESTINATION ${PLUGIN_INSTALL_DIR})
-
 # Notices that have to ship with the binaries.
 install(FILES "LICENSE" DESTINATION ${PLUGIN_INSTALL_DIR}/licenses)
 install(FILES

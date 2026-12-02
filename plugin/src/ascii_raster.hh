@@ -7,10 +7,9 @@
 #include <string_view>
 #include <vector>
 
-#include "../../engine/src/mjdoom/mjdoom.h"
+#include "mjdoom/mjdoom.h"
 
 // Turns engine frames into ASCII text and cell colours for the render modes.
-// Plain C++, since a 320x200 frame needs no image library.
 namespace ascii_raster
 {
     struct GrayImage final

@@ -9,13 +9,15 @@
 #include <limits>
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 #include <vector>
 #include <cmath>
 #include <numbers>
 #include <Windows.h>
 
-#include "../../engine/src/mjdoom/mjdoom.h"
+#include "mjdoom/mjdoom.h"
 #include "ascii_raster.hh"
+#include "iwad_source.hh"
 
 #define UM_STOPDOOM (WM_APP + 0x9000)
 
@@ -159,11 +161,12 @@ namespace
 
         std::filesystem::path plugin_image_path;
         std::filesystem::path resource_dir_path;
+        std::optional<SelectedIWADSource> iwad;         // declared ahead of `hDoomMod`, so the engine module is unloaded first
         std::shared_ptr<std::remove_pointer_t<HMODULE>> hDoomMod;
         mj_create_fn fnCreate{ nullptr };
         mj_tick_fn fnTick{ nullptr };
         mj_post_key_fn fnPostKey{ nullptr };
-        std::wstring exit_message;                      // why the engine stopped, from `on_exit`
+        std::optional<std::wstring> engine_error;       // why the engine stopped with an error, from `on_exit`
 
         RenderMode render_mode{ RenderMode::Mono };          // mode the view is set up for, plain text until the first frame
         RenderMode chosen_mode{ kDefaultRenderMode };        // mode picked with the keys, set up by the next frame
@@ -638,10 +641,14 @@ public:
     }
 
     // Quit from the menu or a fatal error, called inside `MJ_Create` / `MJ_Tick`. (which then return 0)
+    // An error waits in `engine_error` until `COMMAND_StopDOOM` can show it.
     static void OnExit(void* /*user*/, int code, const mj_u8char_t* message)
     {
-        s_render_ctx->exit_message = message ? utils::string::utf8_to_wide(message) : L"";
-        LOG_DEBUG(L"----- ENGINE EXIT (%d) %ls", code, s_render_ctx->exit_message.c_str());
+        const std::wstring text = message ? utils::string::utf8_to_wide(message) : L"";
+        LOG_DEBUG(L"----- ENGINE EXIT (%d) %ls", code, text.c_str());
+        if (code != 0) {
+            s_render_ctx->engine_error = text;
+        }
     }
 
     static void OnLog(void* /*user*/, int level, const mj_u8char_t* line)
@@ -1302,35 +1309,37 @@ void PluginImpl::COMMAND_StartDOOM()
         auto& ctx = *s_render_ctx;
         wchar_t npp_config_dir[MAX_PATH]{};
         ::SendMessageW(nppData._nppHandle, NPPM_GETPLUGINSCONFIGDIR, MAX_PATH, reinterpret_cast<LPARAM>(npp_config_dir));
-        // A user-supplied doom.wad wins over the bundled free IWAD.
-        std::filesystem::path iwad = ctx.resource_dir_path / "doom.wad";
-        if (std::error_code ec; !std::filesystem::exists(iwad, ec)) {
-            iwad = ctx.resource_dir_path / "freedoom1.wad";
-        }
-        LOG_DEBUG(L"IWAD = %ls", iwad.c_str());
-        // Nothing may throw out of a menu command, and `u8string()` can. (a path that isn't valid UTF-16)
-        std::u8string iwad_path, config_dir;
+        const IWADSearchFolders iwad_folders{ std::filesystem::path(npp_config_dir) / "NppDOOM", ctx.resource_dir_path };
+        // Nothing may throw out of a menu command. (a path that isn't valid UTF-16, or no memory for the built-in IWAD)
+        std::u8string config_dir;
         try {
-            iwad_path = iwad.u8string();
-            config_dir = (std::filesystem::path(npp_config_dir) / "NppDOOM").u8string();
+            ctx.iwad = FindIWAD(iwad_folders);
+            config_dir = iwad_folders.config.u8string();
         }
         catch (const std::exception& e) {
-            LOG_DEBUG("no UTF-8 form of the IWAD or config path: %s", e.what());
+            LOG_DEBUG("IWAD or config folder setup failed: %s", e.what());
+            ::MessageBoxW(nppData._nppHandle, L"NppDOOM couldn't prepare its IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
             PluginImpl::COMMAND_StopDOOM();
             return;
         }
+        if (!ctx.iwad) {
+            ::MessageBoxW(nppData._nppHandle, L"NppDOOM couldn't unpack its built-in IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
+            PluginImpl::COMMAND_StopDOOM();
+            return;
+        }
+        LOG_DEBUG(L"IWAD = %ls", ctx.iwad->Name().c_str());
 
         mj_host_t host{};
         host.present = &DoomEngine::Present;
         host.on_exit = &DoomEngine::OnExit;
         host.log = &DoomEngine::OnLog;
         mj_options_t options{};
-        options.iwad_path = iwad_path.c_str();
+        ctx.iwad->Fill(options);
         options.config_dir = config_dir.c_str();
         options.enable_gbuffer = 1;
 
         if (!ctx.fnCreate || !ctx.fnCreate(&host, &options)) {
-            LOG_DEBUG(L"MJ_Create failed: %ls", ctx.exit_message.c_str());
+            LOG_DEBUG("MJ_Create failed");
             PluginImpl::COMMAND_StopDOOM();
             return;
         }
@@ -1382,7 +1391,12 @@ void PluginImpl::COMMAND_StopDOOM()
     s_render_ctx->RestoreDoomViewSettings();
     s_render_ctx->ReleaseFrameDocument();
     s_render_ctx->RestoreStatusBar();
+    const std::optional<std::wstring> engine_error = std::move(s_render_ctx->engine_error);
     s_render_ctx.reset();
+    // Shown only after the teardown, as the message box pumps messages that would otherwise find DOOM half stopped.
+    if (engine_error) {
+        ::MessageBoxW(pluginInst.getNppData()._nppHandle, (L"DOOM stopped with an error.\n\n" + *engine_error).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
+    }
 }
 
 void PluginImpl::COMMAND_PauseDOOM()

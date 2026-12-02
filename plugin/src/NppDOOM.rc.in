@@ -1,0 +1,4 @@
+// Configured by CMake, so the paths below are absolute.
+#include "@CMAKE_CURRENT_SOURCE_DIR@/src/resource.h"
+
+IDR_BUILTIN_IWAD RCDATA "@BUILTIN_IWAD_ZIP@"
