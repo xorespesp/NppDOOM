@@ -14,7 +14,14 @@
 extern "C" {
 #endif
 
-#define MJ_API_VERSION 5
+#define MJ_API_VERSION 6
+
+// UTF-8 text, as is every string across this API.
+#if defined(__cplusplus) && defined(__cpp_char8_t)
+typedef char8_t mj_u8char_t;
+#else
+typedef char mj_u8char_t;
+#endif
 
 #define MJ_FRAME_WIDTH  320
 #define MJ_FRAME_HEIGHT 200
@@ -86,26 +93,48 @@ typedef struct mj_host
 
     // The engine stopped for good. (quit from the menu: code 0, fatal error: code -1 and a message valid during the call)
     // `MJ_Tick` returns 0 from then on; starting again needs a fresh module.
-    void (*on_exit)(void* user, int code, const char* message);
+    void (*on_exit)(void* user, int code, const mj_u8char_t* message);
 
     // Optional, `NULL` uses the system clock / `Sleep`.
     uint32_t (*ticks_ms)(void* user);
     void (*sleep_ms)(void* user, uint32_t ms);
 
     // Optional.
-    void (*set_title)(void* user, const char* title);
+    void (*set_title)(void* user, const mj_u8char_t* title);
 
     // Optional, `NULL` keeps `stdout` / `stderr`. One console line without the newline, valid during the call.
-    void (*log)(void* user, int level, const char* line);
+    void (*log)(void* user, int level, const mj_u8char_t* line);
 } mj_host_t;
+
+// Game of the IWAD, for `mj_options_t::iwad_game`.
+// A game set by the host has to match the IWAD's maps (Doom's E1M1 or Doom II's MAP01), or `MJ_Create` fails.
+// NOTE: `MJ_GAME_AUTO` takes Doom or Doom II from the maps, and Final Doom, Chex Quest or HACX only from the file name.
+//       It logs a warning for a name made for the other maps, and for no known name (as in memory) unless the IWAD is Freedoom.
+enum
+{
+    MJ_GAME_AUTO     = 0,
+    MJ_GAME_DOOM     = 1,
+    MJ_GAME_DOOM2    = 2,
+    MJ_GAME_TNT      = 3,       // Final Doom: TNT: Evilution
+    MJ_GAME_PLUTONIA = 4,       // Final Doom: The Plutonia Experiment
+    MJ_GAME_CHEX     = 5,       // Chex Quest
+    MJ_GAME_HACX     = 6,
+};
 
 typedef struct mj_options
 {
-    const char* iwad_path;          // required
-    const char* config_dir;         // config and savegames; `NULL` uses %APPDATA%\mjdoom
+    // The IWAD is a .wad file at `iwad_path` or `iwad_size` bytes at `iwad_data`, and exactly one of the two is set.
+    // NOTE: `iwad_data` is not copied and must outlive the last `MJ_Tick`. (Doom rereads lumps dropped from its cache)
+    //       French Doom II and Chex Quest also need their .deh patch as a file. (next to an IWAD file, or on the WAD search path)
+    const mj_u8char_t* iwad_path;
+    const void* iwad_data;
+    int iwad_size;
+    int iwad_game;                  // `MJ_GAME_*`
+    const mj_u8char_t* config_dir;  // config and savegames; `NULL` uses %APPDATA%\mjdoom
     int enable_gbuffer;             // fill the G-buffer fields of `mj_frame_t`; costs a little per drawn pixel
-    int argc;                       // extra Doom command line, e.g. "-warp" "1" "1"
-    const char* const* argv;
+    // Extra Doom command line, e.g. "-warp" "1" "1". (`-pack` and `-gameversion` there win over `iwad_game`)
+    int argc;
+    const mj_u8char_t* const* argv;
 } mj_options_t;
 
 // Key codes for `MJ_PostKey`. Printable keys use their lowercase ASCII code.
@@ -130,7 +159,7 @@ typedef struct mj_options
 int MJ_GetApiVersion(void);
 
 // Loads the IWAD and sets up the game; frames come from `MJ_Tick`. Returns 0 on failure. (startup errors also go to `on_exit`)
-// `host` and `opts` are copied; strings must stay valid until this returns.
+// `host` and `opts` are copied with their strings, so only `iwad_data` must outlive this call.
 int MJ_Create(const mj_host_t* host, const mj_options_t* opts);
 
 // Sleeps (`sleep_ms`) until a game tic is due, runs the due tics and presents a frame. Returns 0 once the engine has stopped.

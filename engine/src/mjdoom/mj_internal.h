@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include "d_mode.h"
 #include "doomtype.h"
 #include "tables.h"
 #include "mjdoom.h"
@@ -20,6 +21,10 @@ __declspec(noreturn)
 #endif
 void MJ_Exit(int code, const char *message);
 
+// Valid UTF-8 for the host, `text` itself or a copy with U+FFFD for bad bytes that the caller frees through `*copy`.
+// `I_Error` can cut a message mid-character, and WAD and DEH text comes as raw bytes.
+const char *MJ_ValidUtf8(const char *text, char **copy);
+
 uint32_t MJ_HostTicksMs(void);
 void MJ_HostSleepMs(uint32_t ms);
 
@@ -31,6 +36,21 @@ char *MJ_GetPrefPath(void);
 
 // Sends the log line still waiting for its newline. (mj_log.c)
 void MJ_LogFlush(void);
+
+//
+// IWAD (mj_iwad.c)
+//
+
+// Name of the in-memory IWAD, a WAD name no Windows file can have.
+#define MJ_MEMORY_IWAD_NAME "<memory>.wad"
+
+struct _wad_file_s;
+
+// Opens the in-memory IWAD when `path` is `MJ_MEMORY_IWAD_NAME`, else returns `NULL`.
+struct _wad_file_s *MJ_OpenMemoryIwad(const char *path);
+
+// Game of the loaded IWAD from its maps, the host's `iwad_game` and `named`, the game its file name points to.
+GameMission_t MJ_IdentifyMission(GameMission_t named);
 
 //
 // G-buffer (mj_gbuffer.c)

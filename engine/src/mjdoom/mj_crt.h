@@ -1,11 +1,12 @@
 //
-// Force-included into every engine file: `stdout` / `stderr` writes go to the host `log`, file writes pass through.
+// Force-included into every engine file, so console output reaches the host `log` and `exit` stops only the engine.
 //
-#ifndef MJ_STDIO_H
-#define MJ_STDIO_H
+#ifndef MJ_CRT_H
+#define MJ_CRT_H
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 int MJ_Printf(const char *fmt, ...);
 int MJ_Fprintf(FILE *stream, const char *fmt, ...);
@@ -16,6 +17,12 @@ int MJ_Putchar(int c);
 int MJ_Fputs(const char *text, FILE *stream);
 int MJ_Fflush(FILE *stream);
 
+// Stops the engine like `MJ_Exit`, reporting code 0 as a quit and any other as an error.
+#if defined(_MSC_VER)
+__declspec(noreturn)
+#endif
+void MJ_CrtExit(int code);
+
 #define printf(...)   MJ_Printf(__VA_ARGS__)
 #define fprintf(...)  MJ_Fprintf(__VA_ARGS__)
 #define vprintf(...)  MJ_Vprintf(__VA_ARGS__)
@@ -24,5 +31,6 @@ int MJ_Fflush(FILE *stream);
 #define putchar(...)  MJ_Putchar(__VA_ARGS__)
 #define fputs(...)    MJ_Fputs(__VA_ARGS__)
 #define fflush(...)   MJ_Fflush(__VA_ARGS__)
+#define exit(code)    MJ_CrtExit(code)
 
-#endif // MJ_STDIO_H
+#endif // MJ_CRT_H

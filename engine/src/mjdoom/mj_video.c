@@ -1,6 +1,7 @@
 //
 // MJDOOM video and keyboard: i_video.h on top of the host's `present` and `MJ_PostKey`.
 //
+#include <stdlib.h>
 #include <string.h>
 
 #include "doomtype.h"
@@ -133,7 +134,10 @@ void I_SetWindowTitle(const char *title)
 {
     if (MJ_Host.set_title)
     {
-        MJ_Host.set_title(MJ_Host.user, title);
+        char *copy;
+
+        MJ_Host.set_title(MJ_Host.user, MJ_ValidUtf8(title, &copy));
+        free(copy);
     }
 }
 

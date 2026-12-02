@@ -140,7 +140,12 @@ wad_file_t *W_AddFile (const char *filename)
 	return NULL;
     }
 
+#ifdef MJDOOM
+    // A name shorter than "wad" would be compared from before its first character.
+    if (strlen(filename) < 3 || strcasecmp(filename+strlen(filename)-3 , "wad" ) )
+#else
     if (strcasecmp(filename+strlen(filename)-3 , "wad" ) )
+#endif
     {
 	// single lump file
 
@@ -162,7 +167,15 @@ wad_file_t *W_AddFile (const char *filename)
     else
     {
 	// WAD file
+#ifdef MJDOOM
+        if (W_Read(wad_file, 0, &header, sizeof(header)) < sizeof(header))
+        {
+            W_CloseFile(wad_file);
+            I_Error("Wad file %s is too short for a WAD header", filename);
+        }
+#else
         W_Read(wad_file, 0, &header, sizeof(header));
+#endif
 
 	if (strncmp(header.identification,"IWAD",4))
 	{
@@ -189,6 +202,16 @@ wad_file_t *W_AddFile (const char *filename)
          }
 
 	header.infotableofs = LONG(header.infotableofs);
+#ifdef MJDOOM
+        // A directory past the end of the file would leave entries unread, or overflow `length` and then the buffer.
+        if (header.numlumps < 0 || header.infotableofs < 0
+            || (unsigned int) header.infotableofs > wad_file->length
+            || (unsigned int) header.numlumps > (wad_file->length - (unsigned int) header.infotableofs) / sizeof(filelump_t))
+        {
+            W_CloseFile(wad_file);
+            I_Error("Wad file %s has a broken directory", filename);
+        }
+#endif
 	length = header.numlumps*sizeof(filelump_t);
 	fileinfo = Z_Malloc(length, PU_STATIC, 0);
 
@@ -215,6 +238,16 @@ wad_file_t *W_AddFile (const char *filename)
         lump_p->wad_file = wad_file;
         lump_p->position = LONG(filerover->filepos);
         lump_p->size = LONG(filerover->size);
+#ifdef MJDOOM
+        // A negative size reads as a huge one and overflows the lump's buffer, and with `-mmap` a lump past the end is read past the mapping.
+        if (lump_p->size < 0
+            || (lump_p->size > 0
+                && (lump_p->position < 0 || (unsigned int) lump_p->position > wad_file->length
+                    || (unsigned int) lump_p->size > wad_file->length - (unsigned int) lump_p->position)))
+        {
+            I_Error("Wad file %s has a lump outside the file", filename);
+        }
+#endif
         lump_p->cache = NULL;
         strncpy(lump_p->name, filerover->name, 8);
         lumpinfo[i] = lump_p;

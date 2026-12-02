@@ -60,6 +60,22 @@ namespace utils
             return s;
         }
 
+        // UTF-8 to UTF-16, invalid bytes becoming U+FFFD.
+        static inline std::wstring utf8_to_wide(const std::u8string_view utf8)
+        {
+            std::wstring s;
+            const auto* bytes = reinterpret_cast<const char*>(utf8.data());
+            const int length = static_cast<int>(utf8.size());
+
+            const int sz = ::MultiByteToWideChar(CP_UTF8, 0, bytes, length, nullptr, 0);
+            if (sz > 0) {
+                s.resize(static_cast<size_t>(sz));
+                ::MultiByteToWideChar(CP_UTF8, 0, bytes, length, s.data(), sz);
+            }
+
+            return s;
+        }
+
     } // namespace
 
     class simple_logger final {

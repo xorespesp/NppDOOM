@@ -30,6 +30,9 @@
 #include "m_misc.h"
 #include "w_wad.h"
 #include "z_zone.h"
+#ifdef MJDOOM
+#include "mj_internal.h"
+#endif
 
 static const iwad_t iwads[] =
 {
@@ -873,6 +876,15 @@ char *D_FindIWAD(int mask, GameMission_t *mission)
     const char *iwadfile;
     int iwadparm;
     int i;
+
+#ifdef MJDOOM
+    // The in-memory IWAD has no file to search for, and `MJ_IdentifyMission` tells its game once it is loaded.
+    if (MJ_Options.iwad_data != NULL)
+    {
+        *mission = none;
+        return M_StringDuplicate(MJ_MEMORY_IWAD_NAME);
+    }
+#endif
 
     // Check for the -iwad parameter
 

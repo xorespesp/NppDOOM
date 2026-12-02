@@ -24,6 +24,9 @@
 #include "m_argv.h"
 
 #include "w_file.h"
+#ifdef MJDOOM
+#include "mj_internal.h"
+#endif
 
 
 static wad_file_class_t *wad_file_classes[] = 
@@ -41,6 +44,15 @@ wad_file_t *W_OpenFile(const char *path)
 {
     wad_file_t *result;
     int i;
+
+#ifdef MJDOOM
+    // `MJ_MEMORY_IWAD_NAME` opens the host's in-memory IWAD instead of a file.
+    result = MJ_OpenMemoryIwad(path);
+    if (result != NULL)
+    {
+        return result;
+    }
+#endif
 
     //!
     // @category obscure

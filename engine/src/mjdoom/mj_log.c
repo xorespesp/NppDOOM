@@ -6,7 +6,7 @@
 
 #include "mj_internal.h"
 
-// Real stdio here. (mj_stdio.h is force-included ahead of this file)
+// Real stdio here. (mj_crt.h is force-included ahead of this file)
 #undef printf
 #undef fprintf
 #undef vprintf
@@ -46,8 +46,11 @@ static void EmitLine(int index)
     }
     if (length > 0)     // blank lines only pad banners
     {
+        char *copy;
+
         line->text[length] = '\0';
-        MJ_Host.log(MJ_Host.user, (index == 0) ? MJ_LOG_INFO : MJ_LOG_ERROR, line->text);
+        MJ_Host.log(MJ_Host.user, (index == 0) ? MJ_LOG_INFO : MJ_LOG_ERROR, MJ_ValidUtf8(line->text, &copy));
+        free(copy);
     }
     line->length = 0;
 }

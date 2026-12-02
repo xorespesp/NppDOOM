@@ -4,8 +4,8 @@ set(UPSTREAM_TARGET_NAME ${TARGET_NAME}_upstream)
 
 add_library(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE)
 target_compile_features(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE c_std_17)
-# Force-included `mj_stdio.h` routes engine console output to the host `log`.
-target_compile_options(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE "/FI${CMAKE_CURRENT_SOURCE_DIR}/mj_stdio.h")
+# Force-included `mj_crt.h` sends console output to the host `log` and turns `exit` into an engine stop.
+target_compile_options(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE "/FI${CMAKE_CURRENT_SOURCE_DIR}/mj_crt.h")
 target_compile_definitions(${ENGINE_OPTIONS_TARGET_NAME} INTERFACE
     MJDOOM
     WIN32_LEAN_AND_MEAN
@@ -139,6 +139,7 @@ target_sources(${TARGET_NAME} PRIVATE
     "mj_stubs.c"
     "mj_timer.c"
     "mj_video.c"
+    "mj_iwad.c"
 )
 
 target_compile_options(${TARGET_NAME} PRIVATE

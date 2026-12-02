@@ -74,6 +74,9 @@
 #include "statdump.h"
 
 #include "d_main.h"
+#ifdef MJDOOM
+#include "mj_internal.h"
+#endif
 
 #include "doom_icon.c"
 
@@ -780,6 +783,10 @@ void D_IdentifyVersion(void)
     // any known IWAD name, we may have a dilemma.  Try to 
     // identify by its contents.
 
+#ifdef MJDOOM
+    // The maps tell Doom from Doom II even against the file name, and the host may set the game.
+    gamemission = MJ_IdentifyMission(gamemission);
+#else
     if (gamemission == none)
     {
         unsigned int i;
@@ -805,6 +812,7 @@ void D_IdentifyVersion(void)
             I_Error("Unknown or invalid IWAD file.");
         }
     }
+#endif
 
     // Make sure gamemode is set up correctly
 

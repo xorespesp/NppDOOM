@@ -2764,12 +2764,16 @@ char *M_GetSaveGameDir(const char *iwadname)
         savegamedir = M_StringDuplicate(configdir);
     }
 #endif
+#ifdef MJDOOM
+    // The config folder is always one of its own here, so savegames never fall back to the current folder.
+#else
     // If not "doing" a configuration directory (Windows), don't "do"
     // a savegame directory, either.
     else if (!strcmp(configdir, exedir))
     {
 	savegamedir = M_StringDuplicate("");
     }
+#endif
     else
     {
         // ~/.local/share/chocolate-doom/savegames

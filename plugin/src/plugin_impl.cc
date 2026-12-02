@@ -163,7 +163,7 @@ namespace
         mj_create_fn fnCreate{ nullptr };
         mj_tick_fn fnTick{ nullptr };
         mj_post_key_fn fnPostKey{ nullptr };
-        std::string exit_message;                       // why the engine stopped, from `on_exit`
+        std::wstring exit_message;                      // why the engine stopped, from `on_exit`
 
         RenderMode render_mode{ RenderMode::Mono };          // mode the view is set up for, plain text until the first frame
         RenderMode chosen_mode{ kDefaultRenderMode };        // mode picked with the keys, set up by the next frame
@@ -578,8 +578,8 @@ namespace
         {
             plugin_image_path = utils::get_current_module_image_path();
             resource_dir_path = plugin_image_path.parent_path();
-            LOG_DEBUG("plugin_image_path = %ls", plugin_image_path.c_str());
-            LOG_DEBUG("resource_dir_path = %ls", resource_dir_path.c_str());
+            LOG_DEBUG(L"plugin_image_path = %ls", plugin_image_path.c_str());
+            LOG_DEBUG(L"resource_dir_path = %ls", resource_dir_path.c_str());
 
             hDoomMod = std::shared_ptr<std::remove_pointer_t<HMODULE>>(::LoadLibraryW((resource_dir_path / "MJDOOM.dll").c_str()), ::FreeLibrary);
             const auto getApiVersion = reinterpret_cast<mj_get_api_version_fn>(::GetProcAddress(hDoomMod.get(), "MJ_GetApiVersion"));
@@ -638,18 +638,19 @@ public:
     }
 
     // Quit from the menu or a fatal error, called inside `MJ_Create` / `MJ_Tick`. (which then return 0)
-    static void OnExit(void* /*user*/, int code, const char* message)
+    static void OnExit(void* /*user*/, int code, const mj_u8char_t* message)
     {
-        s_render_ctx->exit_message = message ? message : "";
-        LOG_DEBUG("----- ENGINE EXIT (%d) %s", code, s_render_ctx->exit_message.c_str());
+        s_render_ctx->exit_message = message ? utils::string::utf8_to_wide(message) : L"";
+        LOG_DEBUG(L"----- ENGINE EXIT (%d) %ls", code, s_render_ctx->exit_message.c_str());
     }
 
-    static void OnLog(void* /*user*/, int level, const char* line)
+    static void OnLog(void* /*user*/, int level, const mj_u8char_t* line)
     {
+        const std::wstring text = utils::string::utf8_to_wide(line);
         if (level == MJ_LOG_ERROR) {
-            LOG_WARN("[MJDOOM] %s", line);
+            LOG_WARN(L"[MJDOOM] %ls", text.c_str());
         } else {
-            LOG_INFO("[MJDOOM] %s", line);
+            LOG_INFO(L"[MJDOOM] %ls", text.c_str());
         }
     }
 
@@ -1301,20 +1302,20 @@ void PluginImpl::COMMAND_StartDOOM()
         auto& ctx = *s_render_ctx;
         wchar_t npp_config_dir[MAX_PATH]{};
         ::SendMessageW(nppData._nppHandle, NPPM_GETPLUGINSCONFIGDIR, MAX_PATH, reinterpret_cast<LPARAM>(npp_config_dir));
-        // A user-supplied doom.wad wins over the bundled free IWAD. (the engine tells the game apart by file name, so keep the names)
+        // A user-supplied doom.wad wins over the bundled free IWAD.
         std::filesystem::path iwad = ctx.resource_dir_path / "doom.wad";
         if (std::error_code ec; !std::filesystem::exists(iwad, ec)) {
             iwad = ctx.resource_dir_path / "freedoom1.wad";
         }
-        LOG_DEBUG("IWAD = %ls", iwad.c_str());
-        // The engine takes ANSI paths, and `string()` throws for a path outside the ANSI code page.
-        std::string iwad_path, config_dir;
+        LOG_DEBUG(L"IWAD = %ls", iwad.c_str());
+        // Nothing may throw out of a menu command, and `u8string()` can. (a path that isn't valid UTF-16)
+        std::u8string iwad_path, config_dir;
         try {
-            iwad_path = iwad.string();
-            config_dir = (std::filesystem::path(npp_config_dir) / "NppDOOM").string();
+            iwad_path = iwad.u8string();
+            config_dir = (std::filesystem::path(npp_config_dir) / "NppDOOM").u8string();
         }
         catch (const std::exception& e) {
-            LOG_DEBUG("no ANSI form of the IWAD or config path: %s", e.what());
+            LOG_DEBUG("no UTF-8 form of the IWAD or config path: %s", e.what());
             PluginImpl::COMMAND_StopDOOM();
             return;
         }
@@ -1329,7 +1330,7 @@ void PluginImpl::COMMAND_StartDOOM()
         options.enable_gbuffer = 1;
 
         if (!ctx.fnCreate || !ctx.fnCreate(&host, &options)) {
-            LOG_DEBUG("MJ_Create failed: %s", ctx.exit_message.c_str());
+            LOG_DEBUG(L"MJ_Create failed: %ls", ctx.exit_message.c_str());
             PluginImpl::COMMAND_StopDOOM();
             return;
         }
