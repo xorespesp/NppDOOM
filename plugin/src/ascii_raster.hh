@@ -57,7 +57,7 @@ namespace ascii_raster
     {
         ToneLut lut{};
         for (int i = 0; i < 256; ++i) {
-            lut[i] = static_cast<uint8_t>(std::clamp(std::pow(i / 255.0, gamma) * 255.0 + 0.5, 0.0, 255.0));
+            lut[static_cast<size_t>(i)] = static_cast<uint8_t>(std::clamp(std::pow(i / 255.0, gamma) * 255.0 + 0.5, 0.0, 255.0));
         }
         return lut;
     }
@@ -87,7 +87,7 @@ namespace ascii_raster
                 const double begin = d * scale, end = (d + 1) * scale;
                 for (int s = static_cast<int>(begin); s < src_size && s < end; ++s) {
                     const double overlap = std::min(end, s + 1.0) - std::max(begin, static_cast<double>(s));
-                    if (overlap > 1e-9) { taps[d].push_back({ s, static_cast<float>(overlap / scale) }); }
+                    if (overlap > 1e-9) { taps[static_cast<size_t>(d)].push_back({ s, static_cast<float>(overlap / scale) }); }
                 }
             }
             return taps;
@@ -104,7 +104,7 @@ namespace ascii_raster
             for (int x = 0; x < dst_w; ++x) {
                 for (int c = 0; c < channels; ++c) {
                     float acc = 0.0f;
-                    for (const Tap& tap : taps_x[x]) { acc += s[tap.src * channels + c] * tap.weight; }
+                    for (const Tap& tap : taps_x[static_cast<size_t>(x)]) { acc += s[tap.src * channels + c] * tap.weight; }
                     t[static_cast<size_t>(x) * channels + c] = acc;
                 }
             }
@@ -113,7 +113,7 @@ namespace ascii_raster
             uint8_t* d = dst + static_cast<size_t>(y) * row_len;
             for (size_t i = 0; i < row_len; ++i) {
                 float acc = 0.0f;
-                for (const Tap& tap : taps_y[y]) { acc += tmp[static_cast<size_t>(tap.src) * row_len + i] * tap.weight; }
+                for (const Tap& tap : taps_y[static_cast<size_t>(y)]) { acc += tmp[static_cast<size_t>(tap.src) * row_len + i] * tap.weight; }
                 d[i] = static_cast<uint8_t>(std::clamp(acc + 0.5f, 0.0f, 255.0f));
             }
         }

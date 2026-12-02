@@ -4,6 +4,8 @@
 
 #include <atomic>
 #include <array>
+#include <bit>
+#include <chrono>
 #include <thread>
 #include <random>
 #include <limits>
@@ -85,7 +87,7 @@ namespace
 
     constexpr int kColorLevels{ 6 };            // per channel, 6x6x6 = 216 colours
     constexpr int kFallbackIndicator{ 9 };      // only used when `NPPM_ALLOCATEINDICATOR` fails
-    constexpr double kStatsIntervalMs{ 1000.0 }; // how often render stats reach the log and the status bar
+    constexpr std::chrono::milliseconds kStatsInterval{ 1000 };   // how often render stats reach the log and the status bar
 
     // Text conversion tuning
     constexpr double kGamma{ 0.6 };             // global contrast curve, lifts DOOM's dark scenes
@@ -105,18 +107,6 @@ namespace
         return (ch >= ' ' && ch < 0x7F) ? std::tolower(static_cast<int>(ch)) : 0;
     }
 
-    double QpcNowMs()
-    {
-        static const double freq = [] {
-            LARGE_INTEGER f{};
-            ::QueryPerformanceFrequency(&f);
-            return static_cast<double>(f.QuadPart);
-        }();
-        LARGE_INTEGER c{};
-        ::QueryPerformanceCounter(&c);
-        return static_cast<double>(c.QuadPart) * 1000.0 / freq;
-    }
-
     // `bgra` as the engine stores it, with blue in the low byte.
     uint32_t QuantizeToIndicatorValue(const uint32_t bgra)
     {
@@ -129,10 +119,13 @@ namespace
         return SC_INDICVALUEBIT | q(r) | (q(g) << 8) | (q(b) << 16);
     }
 
+    using Clock = std::chrono::steady_clock;
+    using Millis = std::chrono::duration<double, std::milli>;
+
     struct FrameStats final
     {
         int frames{ 0 }, intervals{ 0 };
-        double convert_ms{ 0 }, sci_ms{ 0 }, paint_ms{ 0 }, interval_ms{ 0 };
+        Millis convert_dur{}, sci_dur{}, paint_dur{}, interval_dur{};
         long long sci_calls{ 0 }, runs{ 0 };
     };
 
@@ -171,7 +164,7 @@ namespace
         std::filesystem::path plugin_image_path;
         std::filesystem::path resource_dir_path;
         std::optional<SelectedIWADSource> iwad;         // declared ahead of `hDoomMod`, so the engine module is unloaded first
-        std::shared_ptr<std::remove_pointer_t<HMODULE>> hDoomMod;
+        utils::unique_module hDoomMod;
         mj_create_fn fnCreate{ nullptr };
         mj_tick_fn fnTick{ nullptr };
         mj_post_key_fn fnPostKey{ nullptr };
@@ -191,8 +184,8 @@ namespace
         sptr_t saved_caret_line_back{ 0 };
         sptr_t doom_document{ 0 };                      // `SCI_GETDOCPOINTER` of the DOOM buffer
         FrameStats stats;
-        double last_frame_ms{ 0 };
-        std::string render_stats;                       // latest stats line for the status bar
+        std::optional<Clock::time_point> last_frame_tp; // start of the previous frame
+        std::wstring render_stats;                      // latest stats line for the status bar
         std::array<int, 256> held_keys{};               // engine key DOOM holds down per virtual key, 0 when up
 
         int& HeldKey(const DWORD vk) { return held_keys[vk & 0xFF]; }
@@ -206,7 +199,7 @@ namespace
             fnPostKey(pressed ? 1 : 0, key, ch);
         }
 
-        // Lets go of every key DOOM holds when it stops getting keys. (pause, stop, focus elsewhere)
+        // Lets go of every key DOOM holds when it stops getting keys.
         // The keys are still down, so their repeats and release are swallowed instead of reaching the new focus.
         void ReleaseHeldKeys()
         {
@@ -241,7 +234,7 @@ namespace
             Sci(SCI_SETTARGETRANGE, 0, Sci(SCI_GETLENGTH));
             Sci(SCI_REPLACETARGET, DocumentLength(), reinterpret_cast<sptr_t>(text_frame_buffer.data()));
             if (s_block_indicator >= 0) {
-                Sci(SCI_SETINDICATORCURRENT, s_block_indicator);
+                Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
                 Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
             }
             std::fill(prev_cell_values.begin(), prev_cell_values.end(), 0);
@@ -275,10 +268,10 @@ namespace
 
             sptr_t margins_w = Sci(SCI_GETMARGINLEFT) + Sci(SCI_GETMARGINRIGHT);
             for (int i = 0, n = static_cast<int>(Sci(SCI_GETMARGINS)); i < n; ++i) {
-                margins_w += Sci(SCI_GETMARGINWIDTHN, i);
+                margins_w += Sci(SCI_GETMARGINWIDTHN, static_cast<uptr_t>(i));
             }
             // Leaves one column spare, since the line number margin can grow by a digit once the grid is written.
-            const int avail_cols = static_cast<int>((key.client_w - margins_w) / cell_w) - 1;
+            const int avail_cols = static_cast<int>(static_cast<double>(key.client_w - margins_w) / cell_w) - 1;
             const int avail_rows = static_cast<int>(Sci(SCI_LINESONSCREEN));
 
             int new_cols = avail_cols, new_rows = avail_rows;
@@ -311,12 +304,12 @@ namespace
             prev_cell_values.assign(static_cast<size_t>(rows) * cols, 0);
             ReplaceWholeDocument();
 
-            LOG_DEBUG("text grid %d x %d (cell %.2f x %.0f px, zoom %d, view %ld x %ld, dark %d)"
-                , cols, rows, cell_w, cell_h, static_cast<int>(key.zoom), key.client_w, key.client_h, dark_background);
+            LOG_DEBUG("text grid {} x {} (cell {:.2f} x {:.0f} px, zoom {}, view {} x {}, dark {:d})"
+                , cols, rows, cell_w, cell_h, key.zoom, key.client_w, key.client_h, dark_background);
         }
 
         // Sets the view up for block modes while DOOM is on screen.
-        // (the layout cache goes back when DOOM pauses, stops or leaves the block mode; the indicator is ours, so its style stays)
+        // (`RestoreViewSettings` puts the layout cache back; the indicator is ours, so its style stays)
         void ApplyBlockViewSettings()
         {
             if (block_view_applied) { return; }
@@ -327,25 +320,25 @@ namespace
             if (saved_layout_cache < SC_CACHE_PAGE) {
                 Sci(SCI_SETLAYOUTCACHE, SC_CACHE_PAGE);         // text never changes, keep line layouts
             }
-            Sci(SCI_INDICSETSTYLE, s_block_indicator, INDIC_FULLBOX);
-            Sci(SCI_INDICSETFLAGS, s_block_indicator, SC_INDICFLAG_VALUEFORE);
-            Sci(SCI_INDICSETALPHA, s_block_indicator, SC_ALPHA_OPAQUE);
-            Sci(SCI_INDICSETOUTLINEALPHA, s_block_indicator, SC_ALPHA_OPAQUE);
-            Sci(SCI_INDICSETUNDER, s_block_indicator, FALSE);
+            Sci(SCI_INDICSETSTYLE, static_cast<uptr_t>(s_block_indicator), INDIC_FULLBOX);
+            Sci(SCI_INDICSETFLAGS, static_cast<uptr_t>(s_block_indicator), SC_INDICFLAG_VALUEFORE);
+            Sci(SCI_INDICSETALPHA, static_cast<uptr_t>(s_block_indicator), SC_ALPHA_OPAQUE);
+            Sci(SCI_INDICSETOUTLINEALPHA, static_cast<uptr_t>(s_block_indicator), SC_ALPHA_OPAQUE);
+            Sci(SCI_INDICSETUNDER, static_cast<uptr_t>(s_block_indicator), FALSE);
             block_view_applied = true;
-            LOG_DEBUG("block view settings applied (indicator %d, layout cache %d -> %d)",
-                s_block_indicator, static_cast<int>(saved_layout_cache), static_cast<int>(Sci(SCI_GETLAYOUTCACHE)));
+            LOG_DEBUG("block view settings applied (indicator {}, layout cache {} -> {})",
+                s_block_indicator, saved_layout_cache, Sci(SCI_GETLAYOUTCACHE));
         }
 
         void RestoreViewSettings()
         {
             if (!block_view_applied) { return; }
-            Sci(SCI_SETLAYOUTCACHE, saved_layout_cache);
+            Sci(SCI_SETLAYOUTCACHE, static_cast<uptr_t>(saved_layout_cache));
             block_view_applied = false;
             LOG_DEBUG("block view settings restored");
         }
 
-        // Also runs when the background flips between dark and light, since the colours are blended from it.
+        // Colours are blended from the editor background.
         void ApplyHighlightStyles()
         {
             std::array<char, 256> font{};
@@ -354,10 +347,10 @@ namespace
             const sptr_t back = Sci(SCI_STYLEGETBACK, STYLE_DEFAULT);
             const sptr_t plain = Sci(SCI_STYLEGETFORE, STYLE_DEFAULT);
             const auto define = [&](const int style, const COLORREF fore) {
-                Sci(SCI_STYLESETFONT, style, reinterpret_cast<sptr_t>(font.data()));
-                Sci(SCI_STYLESETSIZEFRACTIONAL, style, size);
-                Sci(SCI_STYLESETBACK, style, back);
-                Sci(SCI_STYLESETFORE, style, static_cast<sptr_t>(fore));
+                Sci(SCI_STYLESETFONT, static_cast<uptr_t>(style), reinterpret_cast<sptr_t>(font.data()));
+                Sci(SCI_STYLESETSIZEFRACTIONAL, static_cast<uptr_t>(style), size);
+                Sci(SCI_STYLESETBACK, static_cast<uptr_t>(style), back);
+                Sci(SCI_STYLESETFORE, static_cast<uptr_t>(style), static_cast<sptr_t>(fore));
             };
             const COLORREF back_rgb = static_cast<COLORREF>(back), plain_rgb = static_cast<COLORREF>(plain);
             // From the background toward the look's colour, so a stronger tone stands out more on light and dark themes alike.
@@ -473,7 +466,7 @@ namespace
             }
         }
 
-        // Sets the view up again after a theme, Style Configurator, dark mode or language change.
+        // Sets the view up again after Notepad++ restyles it.
         // NOTE: A dark mode change sends two restyle notifications, so only what Notepad++ has really set again is taken over.
         void ReapplyAfterRestyle()
         {
@@ -526,13 +519,13 @@ namespace
                 std::fill(prev_cell_values.begin(), prev_cell_values.end(), 0);   // repaint every cell
             }
             else if (IsBlockMode(old_mode)) {
-                Sci(SCI_SETINDICATORCURRENT, s_block_indicator);
+                Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
                 Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
                 RestoreViewSettings();
             }
             ApplyModeSetup();
             stats = {};
-            LOG_DEBUG("----- RENDER MODE: %s", RenderModeName(mode));
+            LOG_DEBUG("----- RENDER MODE: {}", RenderModeName(mode));
         }
 
         // Takes effect on the next frame, which switches the view over inside its redraw lock.
@@ -563,12 +556,11 @@ namespace
         }
 
         // Shows the latest render stats in the status bar's language field.
-        // Notepad++ overwrites that field on every buffer switch, so resuming shows it again.
         void ShowStatus() const
         {
             const std::wstring text = render_stats.empty()
                 ? std::wstring(PluginImpl::kPluginName)
-                : utils::string::c_wformat(L"%ls: %hs", PluginImpl::kPluginName.data(), render_stats.c_str());
+                : std::format(L"{}: {}", PluginImpl::kPluginName, render_stats);
             ::SendMessageW(PluginImpl::instance().getNppData()._nppHandle, NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(text.c_str()));
         }
 
@@ -588,23 +580,52 @@ namespace
         {
             plugin_image_path = utils::get_current_module_image_path();
             resource_dir_path = plugin_image_path.parent_path();
-            LOG_DEBUG(L"plugin_image_path = %ls", plugin_image_path.c_str());
-            LOG_DEBUG(L"resource_dir_path = %ls", resource_dir_path.c_str());
+            LOG_DEBUG(L"plugin_image_path = {}", plugin_image_path.native());
+            LOG_DEBUG(L"resource_dir_path = {}", resource_dir_path.native());
 
-            hDoomMod = std::shared_ptr<std::remove_pointer_t<HMODULE>>(::LoadLibraryW((resource_dir_path / "MJDOOM.dll").c_str()), ::FreeLibrary);
-            const auto getApiVersion = reinterpret_cast<mj_get_api_version_fn>(::GetProcAddress(hDoomMod.get(), "MJ_GetApiVersion"));
+            hDoomMod = utils::load_library(resource_dir_path / "MJDOOM.dll");
+            const auto getApiVersion = std::bit_cast<mj_get_api_version_fn>(::GetProcAddress(hDoomMod.get(), "MJ_GetApiVersion"));
             const int apiVersion = getApiVersion ? getApiVersion() : -1;
             if (apiVersion == MJ_API_VERSION) {
-                fnCreate = reinterpret_cast<mj_create_fn>(::GetProcAddress(hDoomMod.get(), "MJ_Create"));
-                fnTick = reinterpret_cast<mj_tick_fn>(::GetProcAddress(hDoomMod.get(), "MJ_Tick"));
-                fnPostKey = reinterpret_cast<mj_post_key_fn>(::GetProcAddress(hDoomMod.get(), "MJ_PostKey"));
+                fnCreate = std::bit_cast<mj_create_fn>(::GetProcAddress(hDoomMod.get(), "MJ_Create"));
+                fnTick = std::bit_cast<mj_tick_fn>(::GetProcAddress(hDoomMod.get(), "MJ_Tick"));
+                fnPostKey = std::bit_cast<mj_post_key_fn>(::GetProcAddress(hDoomMod.get(), "MJ_PostKey"));
             }
-            LOG_DEBUG("hDoomMod = 0x%p, MJDOOM API %d (expected %d)", hDoomMod.get(), apiVersion, MJ_API_VERSION);
+            LOG_DEBUG("hDoomMod = {}, MJDOOM API {} (expected {})", static_cast<const void*>(hDoomMod.get()), apiVersion, MJ_API_VERSION);
         }
+
+        RenderContext(const RenderContext&) = delete;
+        RenderContext& operator=(const RenderContext&) = delete;
     };
 
     HHOOK _hKeyHook{};
     std::unique_ptr<RenderContext> s_render_ctx;
+
+    // Exception barrier handler: logs, then stops DOOM with the reason shown, as for an engine error.
+    // The frame timer does the stop, so it never runs inside the code that failed.
+    void OnCaughtException(const std::string_view where, const std::string_view what) noexcept
+    {
+        utils::log_caught_exception(where, what);
+        if (!s_render_ctx) { return; }
+        s_stop_requested = true;
+        try {
+            if (!s_render_ctx->engine_error) {
+                s_render_ctx->engine_error = std::format(L"Plugin error in {}: {}", utils::string::ansi_to_wide(where), utils::string::ansi_to_wide(what));
+            }
+        }
+        catch (...) {}
+    }
+
+    // Run DOOM can fail before its frame timer exists, so a menu command does a requested stop itself.
+    template <void (*Command)()>
+    void GuardedCommand() noexcept
+    {
+        utils::invoke_guarded("menu command", Command);
+        if (s_stop_requested && !s_ticking) {
+            s_stop_requested = false;
+            utils::invoke_guarded("menu command", PluginImpl::COMMAND_StopDOOM);
+        }
+    }
 
 } // namespace
 
@@ -612,12 +633,13 @@ namespace
 class DoomEngine final
 {
 public:
-    static void Present(void* /*user*/, const mj_frame_t* frame_ptr)
+    // Drawing sits behind a barrier and the view is restored either way, so a failed frame leaves it neither frozen nor editable.
+    static void Present(void* /*user*/, const mj_frame_t* frame_ptr) noexcept
     {
         const mj_frame_t& frame = *frame_ptr;
         auto& ctx = *s_render_ctx;
         if (ctx.Sci(SCI_GETDOCPOINTER) != ctx.doom_document) { return; }   // a view showing another document keeps it
-        const double t_begin = QpcNowMs();
+        const Clock::time_point begin_tp = Clock::now();
         ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, FALSE, 0);
         // NOTE: Only a zero event mask keeps the frame write silent.
         // A change is notified if any of its flags is in the mask, and plugins widen the mask. (e.g: ComparePlus adds `SC_PERFORMED_USER`, which every indicator fill carries)
@@ -626,52 +648,62 @@ public:
         ctx.Sci(SCI_SETMODEVENTMASK, 0);
         // The document is read-only between frames, so keys, pastes and other plugins can't edit it.
         ctx.Sci(SCI_SETREADONLY, FALSE);
-        ctx.EnsureGrid();
-        if (ctx.chosen_mode != ctx.render_mode) {
-            ctx.SwitchRenderMode(ctx.chosen_mode);
+        Clock::time_point setup_tp = begin_tp, converted_tp = begin_tp;
+        try {
+            ctx.EnsureGrid();
+            if (ctx.chosen_mode != ctx.render_mode) {
+                ctx.SwitchRenderMode(ctx.chosen_mode);
+            }
+            setup_tp = Clock::now();
+            converted_tp = IsBlockMode(ctx.render_mode)
+                ? _drawColorCells(frame)
+                : _drawText(frame);
+            // NOTE: The view can still scroll, as "scroll beyond last line" lets it move past the frame's last row.
+            if (ctx.Sci(SCI_GETFIRSTVISIBLELINE) != 0) {
+                ctx.Sci(SCI_SETFIRSTVISIBLELINE, 0);
+            }
         }
-        const double t_setup = QpcNowMs();
-        const double t_converted = IsBlockMode(ctx.render_mode)
-            ? _drawColorCells(frame)
-            : _drawText(frame);
-        // NOTE: The view can still scroll, as "scroll beyond last line" lets it move past the frame's last row.
-        if (ctx.Sci(SCI_GETFIRSTVISIBLELINE) != 0) {
-            ctx.Sci(SCI_SETFIRSTVISIBLELINE, 0);
+        catch (...) {
+            utils::handle_caught_exception("frame drawing");
         }
         ctx.Sci(SCI_SETREADONLY, TRUE);
         ctx.Sci(SCI_SETMODEVENTMASK, static_cast<uptr_t>(org_event_mask));
-        const double t_sci = QpcNowMs();
+        const Clock::time_point sci_tp = Clock::now();
         ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, TRUE, 0);
         ::InvalidateRect(ctx.active_scintilla_hwnd, NULL, FALSE);
         ::UpdateWindow(ctx.active_scintilla_hwnd); // paint right away so its cost shows up in the stats
-        _accumulateStats(t_begin, t_setup, t_converted, t_sci, QpcNowMs());
+        utils::invoke_guarded("frame stats", [&] { _accumulateStats(begin_tp, setup_tp, converted_tp, sci_tp, Clock::now()); });
     }
 
     // Quit from the menu or a fatal error, called inside `MJ_Create` / `MJ_Tick`. (which then return 0)
     // An error waits in `engine_error` until `COMMAND_StopDOOM` can show it.
-    static void OnExit(void* /*user*/, int code, const mj_u8char_t* message)
+    static void OnExit(void* /*user*/, int code, const mj_u8char_t* message) noexcept
     {
-        const std::wstring text = message ? utils::string::utf8_to_wide(message) : L"";
-        LOG_DEBUG(L"----- ENGINE EXIT (%d) %ls", code, text.c_str());
-        if (code != 0) {
-            s_render_ctx->engine_error = text;
-        }
+        utils::invoke_guarded("engine exit", [&] {
+            const std::wstring text = message ? utils::string::utf8_to_wide(message) : L"";
+            LOG_DEBUG(L"----- ENGINE EXIT ({}) {}", code, text);
+            if (code != 0) {
+                s_render_ctx->engine_error = text;
+            }
+        });
     }
 
-    static void OnLog(void* /*user*/, int level, const mj_u8char_t* line)
+    static void OnLog(void* /*user*/, int level, const mj_u8char_t* line) noexcept
     {
-        const std::wstring text = utils::string::utf8_to_wide(line);
-        if (level == MJ_LOG_ERROR) {
-            LOG_WARN(L"[MJDOOM] %ls", text.c_str());
-        } else {
-            LOG_INFO(L"[MJDOOM] %ls", text.c_str());
-        }
+        utils::invoke_guarded("engine log", [&] {
+            const std::wstring text = utils::string::utf8_to_wide(line);
+            if (level == MJ_LOG_ERROR) {
+                LOG_WARN(L"[MJDOOM] {}", text);
+            } else {
+                LOG_INFO(L"[MJDOOM] {}", text);
+            }
+        });
     }
 
 private:
-    // Draws the frame in a text mode and returns the time (ms) its own work ended and its Scintilla calls began.
+    // Draws the frame in a text mode and returns when its own work ended and its Scintilla calls began.
     // Everything a mode computes from the frame runs before that point, so the stats keep the two apart.
-    static double _drawText(const mj_frame_t& frame)
+    static Clock::time_point _drawText(const mj_frame_t& frame)
     {
         auto& ctx = *s_render_ctx;
         const RenderMode mode = ctx.render_mode;
@@ -694,7 +726,7 @@ private:
         if (mode == RenderMode::Backdrop) {
             _buildBackdrop();
         }
-        const double t_converted = QpcNowMs();
+        const Clock::time_point converted_tp = Clock::now();
 
         {
             // https://scintillakr.sourceforge.net/ScintillaDoc.html#SCI_REPLACETARGETMINIMAL
@@ -717,7 +749,7 @@ private:
         if (mode == RenderMode::Backdrop) {
             _fillBackdrop();
         }
-        return t_converted;
+        return converted_tp;
     }
 
     // Style of every document byte from the look of its cell.
@@ -796,7 +828,7 @@ private:
     }
 
     // Paints one colour per cell for the surface debug view.
-    static double _drawColorCells(const mj_frame_t& frame)
+    static Clock::time_point _drawColorCells(const mj_frame_t& frame)
     {
         auto& ctx = *s_render_ctx;
         const size_t cell_count = static_cast<size_t>(ctx.cols) * ctx.rows;
@@ -822,9 +854,9 @@ private:
                     : QuantizeToIndicatorValue(ctx.cell_pixels[i]);          // 2D parts show their picture colour
             }
         }
-        const double t_converted = QpcNowMs();
+        const Clock::time_point converted_tp = Clock::now();
 
-        ctx.Sci(SCI_SETINDICATORCURRENT, s_block_indicator);
+        ctx.Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
 
         // Merge equal colours into runs and only fill the runs that differ from the previous frame.
         uint32_t current_value = 0;
@@ -849,50 +881,50 @@ private:
                         current_value = run_value;
                         ctx.stats.sci_calls++;
                     }
-                    ctx.Sci(SCI_INDICATORFILLRANGE, row_pos + run_begin, x - run_begin);
+                    ctx.Sci(SCI_INDICATORFILLRANGE, static_cast<uptr_t>(row_pos + run_begin), x - run_begin);
                     ctx.stats.sci_calls++;
                 }
                 run_begin = x;
             }
         }
 
-        return t_converted;
+        return converted_tp;
     }
 
     // Grid fitting and mode switches at the start of a frame are Scintilla work, so they count as such.
     static void _accumulateStats(
-        const double t_begin,
-        const double t_setup,
-        const double t_converted,
-        const double t_sci,
-        const double t_end)
+        const Clock::time_point begin_tp,
+        const Clock::time_point setup_tp,
+        const Clock::time_point converted_tp,
+        const Clock::time_point sci_tp,
+        const Clock::time_point end_tp)
     {
         auto& ctx = *s_render_ctx;
         auto& st = ctx.stats;
-        if (ctx.last_frame_ms > 0) {
-            st.interval_ms += t_begin - ctx.last_frame_ms;
+        if (ctx.last_frame_tp) {
+            st.interval_dur += begin_tp - *ctx.last_frame_tp;
             st.intervals++;
         }
-        ctx.last_frame_ms = t_begin;
-        st.convert_ms += t_converted - t_setup;
-        st.sci_ms += (t_setup - t_begin) + (t_sci - t_converted);
-        st.paint_ms += t_end - t_sci;
+        ctx.last_frame_tp = begin_tp;
+        st.convert_dur += converted_tp - setup_tp;
+        st.sci_dur += (setup_tp - begin_tp) + (sci_tp - converted_tp);
+        st.paint_dur += end_tp - sci_tp;
         st.frames++;
-        if (st.interval_ms < kStatsIntervalMs) { return; }
+        if (st.interval_dur < kStatsInterval) { return; }
 
         const double n = static_cast<double>(st.frames);
-        const double fps = (st.intervals > 0) ? 1000.0 * st.intervals / st.interval_ms : 0.0;
-        ctx.render_stats = utils::string::c_format("%dx%d %.0f fps (conv %.1f sci %.1f draw %.1f ms)"
-            , ctx.cols, ctx.rows, fps, st.convert_ms / n, st.sci_ms / n, st.paint_ms / n);
-        LOG_DEBUG("[%s] %dx%d | %.1f fps | convert %.2f ms | scintilla %.2f ms (calls %lld, runs %lld) | paint %.2f ms"
+        const double fps = (st.intervals > 0) ? st.intervals / std::chrono::duration<double>(st.interval_dur).count() : 0.0;
+        ctx.render_stats = std::format(L"{}x{} {:.0f} fps (conv {:.1f} sci {:.1f} draw {:.1f} ms)"
+            , ctx.cols, ctx.rows, fps, st.convert_dur.count() / n, st.sci_dur.count() / n, st.paint_dur.count() / n);
+        LOG_DEBUG("[{}] {}x{} | {:.1f} fps | convert {:.2f} ms | scintilla {:.2f} ms (calls {}, runs {}) | paint {:.2f} ms"
             , RenderModeName(ctx.render_mode)
             , ctx.cols, ctx.rows
             , fps
-            , st.convert_ms / n
-            , st.sci_ms / n
-            , static_cast<long long>(st.sci_calls / st.frames)
-            , static_cast<long long>(st.runs / st.frames)
-            , st.paint_ms / n
+            , st.convert_dur.count() / n
+            , st.sci_dur.count() / n
+            , st.sci_calls / st.frames
+            , st.runs / st.frames
+            , st.paint_dur.count() / n
         );
         ctx.ShowStatus();
         st = {};
@@ -1006,7 +1038,8 @@ static bool DoomTakesKeys()
 static LRESULT CALLBACK _KeyHookProc(
     const int nCode,
     const WPARAM wParam,
-    const LPARAM lParam)
+    const LPARAM lParam) noexcept
+try
 {
     // NOTE: `HC_NOREMOVE` reports a key a peek left in the queue, and the same key comes again with `HC_ACTION`.
     if (nCode == HC_ACTION)
@@ -1074,7 +1107,7 @@ static LRESULT CALLBACK _KeyHookProc(
 
         if (bHandled)
         {
-            LOG_DEBUG("%s() : HANDLE %s (vkCode 0x%X, extKey %d, rptCnt %d)"
+            LOG_DEBUG("{}() : HANDLE {} (vkCode 0x{:X}, extKey {:d}, rptCnt {})"
                 , __func__
                 , (isKeyReleased) ? "KEYUP" : "KEYDOWN"
                 , vkCode
@@ -1088,6 +1121,11 @@ static LRESULT CALLBACK _KeyHookProc(
 
     return ::CallNextHookEx(_hKeyHook, nCode, wParam, lParam);
 }
+catch (...)
+{
+    utils::handle_caught_exception("key hook");
+    return ::CallNextHookEx(_hKeyHook, nCode, wParam, lParam);   // the key goes on to Notepad++
+}
 
 void PluginImpl::onPluginModuleAttach(HINSTANCE hInstDLL)
 {
@@ -1099,23 +1137,25 @@ void PluginImpl::onPluginModuleDetach()
 
 void PluginImpl::pluginInit()
 {
-    LOG_DEBUG("%s ENTER", __func__);
+    LOG_DEBUG("{} ENTER", __func__);
 
+    utils::caught_exception_handler = &OnCaughtException;
+
+    _registerPluginCommand(0, L"Run DOOM", &GuardedCommand<COMMAND_StartDOOM>, false, nullptr);
+    _registerPluginCommand(1, L"Open IWAD Folder...", &GuardedCommand<COMMAND_OpenIWADFolder>, false, nullptr);
+    _registerMenuSeparator(2);
+    _registerPluginCommand(3, L"About...", &GuardedCommand<COMMAND_About>, false, nullptr);
+
+    // After the menu, which stays even without the hook. (DOOM then gets no keys)
     _hKeyHook = ::SetWindowsHookExW(WH_KEYBOARD, _KeyHookProc, _hInstDLL, ::GetCurrentThreadId());
     if (!_hKeyHook) {
         LOG_DEBUG("SetWindowsHookEx failed.");
-        return;
     }
-
-    _registerPluginCommand(0, L"Run DOOM", COMMAND_StartDOOM, false, nullptr);
-    _registerPluginCommand(1, L"Open IWAD Folder...", COMMAND_OpenIWADFolder, false, nullptr);
-    _registerMenuSeparator(2);
-    _registerPluginCommand(3, L"About...", COMMAND_About, false, nullptr);
 }
 
 void PluginImpl::pluginCleanUp()
 {
-    LOG_DEBUG("%s ENTER", __func__);
+    LOG_DEBUG("{} ENTER", __func__);
 
     ::UnhookWindowsHookEx(_hKeyHook);
     _hKeyHook = nullptr;
@@ -1150,9 +1190,9 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
         const HWND npp_hwnd = static_cast<HWND>(notify.nmhdr.hwndFrom);
         const uintptr_t curr_scintilla_buffer_id = static_cast<uintptr_t>(notify.nmhdr.idFrom);
 
-        LOG_DEBUG("\tNPPN_BUFFERACTIVATED (BufferID %X, NppHwnd %X)"
+        LOG_DEBUG("\tNPPN_BUFFERACTIVATED (BufferID {:X}, NppHwnd {})"
             , curr_scintilla_buffer_id
-            , npp_hwnd
+            , static_cast<const void*>(npp_hwnd)
         );
 
         if (s_render_ctx)
@@ -1162,7 +1202,7 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
                 bNewState = (curr_scintilla_buffer_id == s_render_ctx->active_scintilla_buffer_id);
 
             if (bOldState != bNewState) {
-                LOG_DEBUG("----- %s DOOM!!", (bNewState) ? "RESUME" : "PAUSE");
+                LOG_DEBUG("----- {} DOOM!!", (bNewState) ? "RESUME" : "PAUSE");
                 s_render_ctx->flag_update_frame = bNewState;
                 if (IsBlockMode(s_render_ctx->render_mode)) {
                     if (bNewState) {
@@ -1179,8 +1219,8 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
                     s_render_ctx->ApplyDoomViewSettings();
                     s_render_ctx->stats = {};
                     s_render_ctx->render_stats.clear();     // numbers from before the pause
-                    s_render_ctx->last_frame_ms = 0;        // so the pause doesn't count as a frame interval
-                    s_render_ctx->ShowStatus();
+                    s_render_ctx->last_frame_tp.reset();    // so the pause doesn't count as a frame interval
+                    s_render_ctx->ShowStatus();             // Notepad++ rewrote the field on the buffer switch
                 }
                 else {
                     s_render_ctx->ReleaseHeldKeys();
@@ -1200,9 +1240,9 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
         const HWND npp_hwnd = static_cast<HWND>(notify.nmhdr.hwndFrom);
         const uintptr_t curr_scintilla_buffer_id = static_cast<uintptr_t>(notify.nmhdr.idFrom);
 
-        LOG_DEBUG("\tNPPN_FILECLOSED (BufferID %X, NppHwnd %X)"
+        LOG_DEBUG("\tNPPN_FILECLOSED (BufferID {:X}, NppHwnd {})"
             , curr_scintilla_buffer_id
-            , npp_hwnd
+            , static_cast<const void*>(npp_hwnd)
         );
 
         if (s_render_ctx && curr_scintilla_buffer_id == s_render_ctx->active_scintilla_buffer_id) {
@@ -1225,19 +1265,19 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
     }
     case SCN_CHARADDED:
     {
-        LOG_DEBUG("SCN_CHARADDED: ch 0x%X", notify.ch);
+        LOG_DEBUG("SCN_CHARADDED: ch 0x{:X}", notify.ch);
         break;
     }
     case SCN_KEY:
     {
-        LOG_DEBUG("SCN_KEY: ch 0x%X", notify.ch);
+        LOG_DEBUG("SCN_KEY: ch 0x{:X}", notify.ch);
         break;
     }
     default: break;
     }
 }
 
-// This plugin's folder under Notepad++'s plugin config folder, for user IWADs and the engine's `mjdoom` folder.
+// This plugin's folder under Notepad++'s plugin config folder.
 static std::filesystem::path PluginConfigFolder()
 {
     wchar_t npp_config_dir[MAX_PATH]{};
@@ -1253,7 +1293,7 @@ void PluginImpl::COMMAND_OpenIWADFolder()
     std::filesystem::create_directories(folder, ec);
     // NOTE: `ShellExecuteW` returns a value above 32 on success, not a module handle.
     if (ec || reinterpret_cast<INT_PTR>(::ShellExecuteW(npp, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-        LOG_DEBUG(L"couldn't open %ls", folder.c_str());
+        LOG_DEBUG(L"couldn't open {}", folder.native());
         ::MessageBoxW(npp, (L"NppDOOM couldn't open " + folder.wstring()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
     }
 }
@@ -1270,7 +1310,7 @@ void PluginImpl::COMMAND_StartDOOM()
     ::SendMessageW(nppData._nppHandle, NPPM_MENUCOMMAND, 0, IDM_FILE_NEW);
 
     // https://npp-user-manual.org/docs/plugin-communication/#2084-nppm-getcurrentbufferid
-    const uintptr_t currScintillaBufferID = ::SendMessageW(nppData._nppHandle, NPPM_GETCURRENTBUFFERID, 0, 0);
+    const uintptr_t currScintillaBufferID = static_cast<uintptr_t>(::SendMessageW(nppData._nppHandle, NPPM_GETCURRENTBUFFERID, 0, 0));
 
 
     // Renames the tab, which works only for untitled buffers.
@@ -1313,15 +1353,15 @@ void PluginImpl::COMMAND_StartDOOM()
         int id_begin = 0;
         const BOOL allocated = static_cast<BOOL>(::SendMessageW(nppData._nppHandle, NPPM_ALLOCATEINDICATOR, 1, reinterpret_cast<LPARAM>(&id_begin)));
         s_block_indicator = (allocated && id_begin > 0) ? id_begin : kFallbackIndicator;
-        LOG_DEBUG("block indicator = %d (allocated %d)", s_block_indicator, allocated);
+        LOG_DEBUG("block indicator = {} (allocated {})", s_block_indicator, allocated);
     }
 
     s_render_ctx->EnsureGrid(); // fits the grid to the view and writes a blank frame
     s_render_ctx->ApplyDoomViewSettings();
 
-    LOG_DEBUG("ScintillaBuffID %X, ScintillaHwnd %X"
+    LOG_DEBUG("ScintillaBuffID {:X}, ScintillaHwnd {}"
         , s_render_ctx->active_scintilla_buffer_id
-        , s_render_ctx->active_scintilla_hwnd
+        , static_cast<const void*>(s_render_ctx->active_scintilla_hwnd)
     );
 
     {
@@ -1330,16 +1370,16 @@ void PluginImpl::COMMAND_StartDOOM()
         const std::filesystem::path engine_folder = iwad_folders.config / "mjdoom";
         // The engine makes only the last folder of its path. (failing here only loses settings and saves)
         if (std::error_code ec; !std::filesystem::create_directories(engine_folder, ec) && ec) {
-            LOG_DEBUG(L"couldn't make %ls", engine_folder.c_str());
+            LOG_DEBUG(L"couldn't make {}", engine_folder.native());
         }
-        // Nothing may throw out of a menu command. (a path that isn't valid UTF-16, or no memory for the built-in IWAD)
+        // Caught here for a clearer message than the menu command barrier's. (a path that isn't valid UTF-16, or no memory for the built-in IWAD)
         std::u8string config_dir;
         try {
             ctx.iwad = FindIWAD(iwad_folders);
             config_dir = engine_folder.u8string();
         }
         catch (const std::exception& e) {
-            LOG_DEBUG("IWAD or config folder setup failed: %s", e.what());
+            LOG_DEBUG("IWAD or config folder setup failed: {}", e.what());
             ::MessageBoxW(nppData._nppHandle, L"NppDOOM couldn't prepare its IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
             PluginImpl::COMMAND_StopDOOM();
             return;
@@ -1349,7 +1389,7 @@ void PluginImpl::COMMAND_StartDOOM()
             PluginImpl::COMMAND_StopDOOM();
             return;
         }
-        LOG_DEBUG(L"IWAD = %ls", ctx.iwad->Name().c_str());
+        LOG_DEBUG(L"IWAD = {}", ctx.iwad->Name());
 
         mj_host_t host{};
         host.present = &DoomEngine::Present;
@@ -1373,26 +1413,36 @@ void PluginImpl::COMMAND_StartDOOM()
     ::SetTimer(nppData._nppHandle, 
         reinterpret_cast<UINT_PTR>(&PluginImpl::instance()), 
         30,
-        +[](HWND, UINT, UINT_PTR nTimerID, DWORD) -> void
+        +[](HWND, UINT, UINT_PTR nTimerID, DWORD) noexcept -> void
         {
-            auto pThis = reinterpret_cast<PluginImpl*>(nTimerID);
-            static_cast<void>(pThis);
+            utils::invoke_guarded("frame timer", [&] {
+                auto pThis = reinterpret_cast<PluginImpl*>(nTimerID);
+                static_cast<void>(pThis);
 
-            // A plugin pumping messages inside a frame's notifications would otherwise run the engine again from here.
-            if (!s_render_ctx || !s_render_ctx->flag_update_frame || s_ticking) { return; }
-            // Held keys go up as soon as DOOM stops taking keys, so their repeats don't reach a menu or another window.
-            if (!DoomTakesKeys()) {
-                s_render_ctx->ReleaseHeldKeys();
-            }
-            s_ticking = true;
-            const bool running = s_render_ctx->fnTick() != 0;
-            s_ticking = false;
-            if (!running || s_stop_requested) {
-                // The engine stopped for good (see `DoomEngine::OnExit`), or a stop came during the tick.
-                // The next Run DOOM loads a fresh DLL.
-                s_stop_requested = false;
-                PluginImpl::COMMAND_StopDOOM();
-            }
+                // A plugin pumping messages inside a frame's notifications would otherwise run the engine again from here.
+                if (!s_render_ctx || s_ticking) { return; }
+                // A stop an exception barrier asked for, even while paused.
+                if (s_stop_requested) {
+                    s_stop_requested = false;
+                    PluginImpl::COMMAND_StopDOOM();
+                    return;
+                }
+                if (!s_render_ctx->flag_update_frame) { return; }
+                // Held keys go up as soon as DOOM stops taking keys, so their repeats don't reach a menu or another window.
+                if (!DoomTakesKeys()) {
+                    s_render_ctx->ReleaseHeldKeys();
+                }
+                // The engine callbacks have their own barriers, so nothing throws out of the tick.
+                s_ticking = true;
+                const bool running = s_render_ctx->fnTick() != 0;
+                s_ticking = false;
+                if (!running || s_stop_requested) {
+                    // The engine stopped for good (see `DoomEngine::OnExit`), or a stop came during the tick.
+                    // The next Run DOOM loads a fresh DLL.
+                    s_stop_requested = false;
+                    PluginImpl::COMMAND_StopDOOM();
+                }
+            });
         });
 }
 
@@ -1433,7 +1483,7 @@ void PluginImpl::COMMAND_ResumeDOOM()
 
 void PluginImpl::COMMAND_About()
 {
-    LOG_DEBUG("%s ENTER", __func__);
+    LOG_DEBUG("{} ENTER", __func__);
     ::MessageBoxW(
         NULL,
         L"NppDOOM " NPPDOOM_VERSION_WSTRING L"\nBuild: " __DATE__ L", " __TIME__,

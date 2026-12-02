@@ -4,7 +4,7 @@
 BOOL APIENTRY DllMain(
 	HINSTANCE hInstDLL, 
 	DWORD fdwReason, 
-	LPVOID /*lpvReserve*/d)  // reserved
+	LPVOID /*lpvReserved*/)
 {
 	try {
 		switch (fdwReason) {
@@ -33,9 +33,11 @@ BOOL APIENTRY DllMain(
 //
 
 extern "C" __declspec(dllexport) void setInfo(NppData notpadPlusData) {
-	auto& pluginInst{ PluginImpl::instance() };
-	pluginInst.setNppData(notpadPlusData);
-	pluginInst.pluginInit();
+	utils::invoke_guarded("plugin init", [&] {
+		auto& pluginInst{ PluginImpl::instance() };
+		pluginInst.setNppData(notpadPlusData);
+		pluginInst.pluginInit();
+	});
 }
 
 extern "C" __declspec(dllexport) LPCWSTR getName() {
@@ -48,18 +50,20 @@ extern "C" __declspec(dllexport) FuncItem* getFuncsArray(int* const pNumOfFuncs)
 }
 
 extern "C" __declspec(dllexport) void beNotified(SCNotification* const pNotify) {
-	PluginImpl::instance().processNppNotifcation(*pNotify);
-	switch (pNotify->nmhdr.code) {
-	case NPPN_SHUTDOWN:
-		PluginImpl::instance().pluginCleanUp();
-		break;
-	default:
-		break;
-	}
+	utils::invoke_guarded("notification", [&] {
+		PluginImpl::instance().processNppNotifcation(*pNotify);
+		switch (pNotify->nmhdr.code) {
+		case NPPN_SHUTDOWN:
+			PluginImpl::instance().pluginCleanUp();
+			break;
+		default:
+			break;
+		}
+	});
 }
 
 extern "C" __declspec(dllexport) LRESULT messageProc(UINT uMsg, WPARAM wParam, LPARAM lParam) {
-	return PluginImpl::instance().processNppMessage(uMsg, wParam, lParam);
+	return utils::invoke_guarded("message", LRESULT{ TRUE }, [&] { return PluginImpl::instance().processNppMessage(uMsg, wParam, lParam); });
 }
 
 extern "C" __declspec(dllexport) BOOL isUnicode() {

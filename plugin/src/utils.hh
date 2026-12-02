@@ -1,8 +1,12 @@
 #pragma once
 #include <Windows.h>
-#include <stdio.h>
 #include <mutex>
 #include <array>
+#include <exception>
+#include <format>
+#include <functional>
+#include <memory>
+#include <type_traits>
 #include <string>
 #include <string_view>
 #include <source_location>
@@ -26,40 +30,6 @@ namespace utils
 {
     namespace string
     {
-        template <typename... _Args>
-        static inline std::string c_format(
-            const std::string& c_fmt, // use `const std::string&` instead of `std::string_view`
-            _Args&&... args)
-        {
-            std::string s;
-
-            const int sz = ::_scprintf(c_fmt.c_str(), std::forward<_Args>(args)...);
-            if (sz > 0) {
-                s.resize(sz + 1); // +1 for null terminator space
-                ::_snprintf_s(s.data(), s.size(), s.size(), c_fmt.c_str(), std::forward<_Args>(args)...);
-                s.pop_back(); // trim null terminator
-            }
-
-            return s;
-        }
-
-        template <typename... _Args>
-        static inline std::wstring c_wformat(
-            const std::wstring& c_wfmt, // use `const std::wstring&` instead of `std::wstring_view`
-            _Args&&... args)
-        {
-            std::wstring s;
-
-            const int sz = ::_scwprintf(c_wfmt.c_str(), std::forward<_Args>(args)...);
-            if (sz > 0) {
-                s.resize(sz + 1); // +1 for null terminator space
-                ::_snwprintf_s(s.data(), s.size(), s.size(), c_wfmt.c_str(), std::forward<_Args>(args)...);
-                s.pop_back(); // trim null terminator
-            }
-
-            return s;
-        }
-
         // UTF-8 to UTF-16, invalid bytes becoming U+FFFD.
         static inline std::wstring utf8_to_wide(const std::u8string_view utf8)
         {
@@ -71,6 +41,21 @@ namespace utils
             if (sz > 0) {
                 s.resize(static_cast<size_t>(sz));
                 ::MultiByteToWideChar(CP_UTF8, 0, bytes, length, s.data(), sz);
+            }
+
+            return s;
+        }
+
+        // ANSI code page to UTF-16.
+        static inline std::wstring ansi_to_wide(const std::string_view ansi)
+        {
+            std::wstring s;
+            const int length = static_cast<int>(ansi.size());
+
+            const int sz = ::MultiByteToWideChar(CP_ACP, 0, ansi.data(), length, nullptr, 0);
+            if (sz > 0) {
+                s.resize(static_cast<size_t>(sz));
+                ::MultiByteToWideChar(CP_ACP, 0, ansi.data(), length, s.data(), sz);
             }
 
             return s;
@@ -106,89 +91,98 @@ namespace utils
             return inst_;
         }
 
+        // `std::format` syntax, checked against the arguments at compile time.
+        template <typename... _Args>
         void log(
             const std::source_location& src_loc,
-            const level /*lv*/,
-            const std::string& msg)
+            const level lv,
+            const std::format_string<_Args...> fmt,
+            _Args&&... args)
         {
-            const std::string_view
-                //src_func_name{ src_loc.function_name() },
-                src_file_path{ src_loc.file_name() },
-                src_file_name{ src_file_path.substr(src_file_path.find_last_of("/\\") + 1) };
+            this->write(src_loc, lv, std::format(fmt, std::forward<_Args>(args)...));
+        }
 
-            const std::string s = utils::string::c_format(
-                "| %.*s:%lu | TID 0x%X | %s\n"
-                , static_cast<int>(src_file_name.size()), src_file_name.data()
-                , src_loc.line()
-                , ::GetCurrentThreadId()
-                , msg.c_str()
-            );
+        template <typename... _Args>
+        void log(
+            const std::source_location& src_loc,
+            const level lv,
+            const std::wformat_string<_Args...> fmt,
+            _Args&&... args)
+        {
+            this->write(src_loc, lv, std::format(fmt, std::forward<_Args>(args)...));
+        }
+
+    private:
+        static std::string_view file_name(const std::source_location& src_loc)
+        {
+            const std::string_view path{ src_loc.file_name() };
+            return path.substr(path.find_last_of("/\\") + 1);
+        }
+
+        void write(
+            const std::source_location& src_loc,
+            const level /*lv*/,
+            const std::string_view msg)
+        {
+            const std::string s = std::format("| {}:{} | TID 0x{:X} | {}\n", file_name(src_loc), src_loc.line(), ::GetCurrentThreadId(), msg);
 
             std::unique_lock lk{ _mtx };
             ::OutputDebugStringA(s.c_str());
         }
 
-        void log(
+        void write(
             const std::source_location& src_loc,
             const level /*lv*/,
-            const std::wstring& msg)
+            const std::wstring_view msg)
         {
-            const std::string_view
-                //src_func_name{ src_loc.function_name() },
-                src_file_path{ src_loc.file_name() },
-                src_file_name{ src_file_path.substr(src_file_path.find_last_of("/\\") + 1) };
-
-            const std::wstring s = utils::string::c_wformat(
-                L"| %.*S:%lu | TID 0x%X | %s\n"
-                , static_cast<int>(src_file_name.size()), src_file_name.data()
-                , src_loc.line()
-                , ::GetCurrentThreadId()
-                , msg.c_str()
-            );
+            // Source file names are ASCII, so widening each byte is enough.
+            const std::string_view file = file_name(src_loc);
+            const std::wstring s = std::format(L"| {}:{} | TID 0x{:X} | {}\n", std::wstring(file.begin(), file.end()), src_loc.line(), ::GetCurrentThreadId(), msg);
 
             std::unique_lock lk{ _mtx };
             ::OutputDebugStringW(s.c_str());
         }
 
-        template <typename... _Args>
-        void log(
-            const std::source_location& src_loc,
-            const level lv,
-            const std::string& c_fmt, // use `const std::string&` instead of `std::string_view`
-            _Args&&... args)
-        {
-            std::string s;
-
-            const int sz = ::_scprintf(c_fmt.c_str(), std::forward<_Args>(args)...);
-            if (sz > 0) {
-                s.resize(sz + 1); // +1 for null terminator space
-                ::_snprintf_s(s.data(), s.size(), s.size(), c_fmt.c_str(), std::forward<_Args>(args)...);
-                s.pop_back(); // trim null terminator
-            }
-
-            this->log(src_loc, lv, s);
-        }
-
-        template <typename... _Args>
-        void log(
-            const std::source_location& src_loc,
-            const level lv,
-            const std::wstring& c_fmt, // use `const std::string&` instead of `std::string_view`
-            _Args&&... args)
-        {
-            std::wstring s;
-
-            const int sz = ::_scwprintf(c_fmt.c_str(), std::forward<_Args>(args)...);
-            if (sz > 0) {
-                s.resize(sz + 1); // +1 for null terminator space
-                ::_snwprintf_s(s.data(), s.size(), s.size(), c_fmt.c_str(), std::forward<_Args>(args)...);
-                s.pop_back(); // trim null terminator
-            }
-
-            this->log(src_loc, lv, s);
-        }
-
     }; // class
+
+    // Exception barriers for code called through C (Win32 callbacks, C API callbacks, DLL exports),
+    // which no exception may unwind through. Modeled on C++/WinRT's `catch (...) { return to_hresult(); }`.
+
+    using caught_exception_handler_t = void (*)(std::string_view where, std::string_view what) noexcept;
+
+    inline void log_caught_exception(const std::string_view where, const std::string_view what) noexcept
+    {
+        try { LOG_ERROR("exception in {}: {}", where, what); } catch (...) {}
+    }
+
+    // Receives every exception a barrier stops. Must not throw.
+    inline caught_exception_handler_t caught_exception_handler = &log_caught_exception;
+
+    // Call only inside a catch block.
+    inline void handle_caught_exception(const std::string_view where) noexcept
+    {
+        std::string_view what = "unknown exception";
+        try { throw; }
+        catch (const std::exception& e) { what = e.what(); }    // stays valid while the caller's handler is active
+        catch (...) {}
+        caught_exception_handler(where, what);
+    }
+
+    // Runs `fn`, turning an exception that escapes it into the handler call and `fallback`.
+    template <class Fn>
+    std::invoke_result_t<Fn&> invoke_guarded(const std::string_view where, std::invoke_result_t<Fn&> fallback, Fn&& fn) noexcept
+    {
+        try { return std::invoke(fn); }
+        catch (...) { handle_caught_exception(where); return fallback; }
+    }
+
+    template <class Fn>
+        requires std::is_void_v<std::invoke_result_t<Fn&>>
+    void invoke_guarded(const std::string_view where, Fn&& fn) noexcept
+    {
+        try { std::invoke(fn); }
+        catch (...) { handle_caught_exception(where); }
+    }
 
     static inline HMODULE get_current_module_handle()
     {
@@ -199,7 +193,7 @@ namespace utils
             std::bit_cast<LPCWSTR>(&get_current_module_handle),
             &hmod))
         {
-            LOG_DEBUG("GetModuleHandleExW failed (last err = %lu)", ::GetLastError());
+            LOG_DEBUG("GetModuleHandleExW failed (last err = {})", ::GetLastError());
             return nullptr;
         }
 
@@ -210,24 +204,25 @@ namespace utils
     {
         std::array<wchar_t, MAX_PATH> buff{};
         if (!::GetModuleFileNameW(get_current_module_handle(), &buff[0], static_cast<DWORD>(buff.size()))) {
-            LOG_CRITICAL("GetModuleFileNameW failed (last err = %lu)", ::GetLastError());
+            LOG_CRITICAL("GetModuleFileNameW failed (last err = {})", ::GetLastError());
             throw std::runtime_error{ "GetModuleFileNameW failed" };
         }
 
         return std::filesystem::path{ buff.data() };
     }
 
-    static inline std::filesystem::path expand_env_path(
-        const std::wstring& env_path /* use `const std::wstring&` instead of `std::wstring_view` */)
+    struct module_deleter final
     {
-        std::array<wchar_t, MAX_PATH> buff{};
-        const auto sz = ::ExpandEnvironmentStringsW(env_path.c_str(), &buff[0], static_cast<DWORD>(buff.size()));
-        if (!sz) {
-            LOG_CRITICAL("ExpandEnvironmentStringsW failed (last err = %lu)", ::GetLastError());
-            throw std::runtime_error{ "ExpandEnvironmentStringsW failed" };
-        }
+        void operator()(const HMODULE mod) const noexcept { ::FreeLibrary(mod); }
+    };
 
-        return std::filesystem::path{ buff.data() };
+    // A loaded module, unloaded when its one owner goes.
+    using unique_module = std::unique_ptr<std::remove_pointer_t<HMODULE>, module_deleter>;
+
+    // Null when loading fails.
+    static inline unique_module load_library(const std::filesystem::path& path)
+    {
+        return unique_module{ ::LoadLibraryW(path.c_str()) };
     }
 
 } // namespace

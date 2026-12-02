@@ -62,13 +62,13 @@ namespace
     // The Freedoom zipped into this DLL, unpacked; empty when it can't be.
     std::vector<std::byte> UnpackBuiltIn(std::wstring& name)
     {
-        const auto t_begin = std::chrono::steady_clock::now();
+        const auto begin_tp = std::chrono::steady_clock::now();
         const HMODULE module = utils::get_current_module_handle();
         const HRSRC resource = ::FindResourceW(module, MAKEINTRESOURCEW(IDR_BUILTIN_IWAD), RT_RCDATA);
         const HGLOBAL loaded = resource ? ::LoadResource(module, resource) : nullptr;
         const void* zip_bytes = loaded ? ::LockResource(loaded) : nullptr;
         if (!zip_bytes) {
-            LOG_DEBUG("built-in IWAD resource not found (last err = %lu)", ::GetLastError());
+            LOG_DEBUG("built-in IWAD resource not found (last err = {})", ::GetLastError());
             return {};
         }
 
@@ -92,8 +92,8 @@ namespace
         }
 
         name = L"built-in " + utils::string::utf8_to_wide(reinterpret_cast<const char8_t*>(stat.m_filename));
-        LOG_DEBUG("built-in IWAD unpacked: %zu bytes in %lld ms", data.size(),
-            static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t_begin).count()));
+        LOG_DEBUG("built-in IWAD unpacked: {} bytes in {} ms", data.size(),
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin_tp).count());
         return data;
     }
 }
