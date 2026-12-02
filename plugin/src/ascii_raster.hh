@@ -9,7 +9,7 @@
 
 #include "../../engine/src/mjdoom/mjdoom.h"
 
-// Turns engine frames into ASCII text for every text render mode.
+// Turns engine frames into ASCII text and cell colours for the render modes.
 // Plain C++, since a 320x200 frame needs no image library.
 namespace ascii_raster
 {
@@ -22,7 +22,7 @@ namespace ascii_raster
         uint8_t At(const int x, const int y) const noexcept { return pixels[static_cast<size_t>(y) * width + x]; }
     };
 
-    // Text output of the converters, `cols` glyphs per row and rows `stride` bytes apart.
+    // Text frame that `FromGBuffer` writes, `cols` glyphs per row and rows `stride` bytes apart.
     struct TextGrid final
     {
         int cols{ 0 }, rows{ 0 }, stride{ 0 };
@@ -162,7 +162,7 @@ namespace ascii_raster
         bool texture_detail{ false };       // visible level fills follow the picture brightness, see `kTextureRamp`
     };
 
-    // What a cell shows. Picks its glyph and colour.
+    // What a cell shows, which picks its glyph and colour.
     enum class Look : uint8_t
     {
         Overlay,        // 2D parts (HUD, menus), no G-buffer data
@@ -230,7 +230,8 @@ namespace ascii_raster
     });
     static_assert(kLookGlyphs.size() == static_cast<size_t>(Look::Count));
 
-    // Base text colour per look in the highlight mode, 0xRRGGBB for dark themes. (entities that matter in play and the exit; 0 = editor text colour)
+    // Base text colour per look in the highlight mode, 0xRRGGBB for dark themes.
+    // (entities that matter in play, the held weapon and the exit; 0 = editor text colour)
     constexpr auto kLookColors = std::to_array<uint32_t>({
         0,          // Overlay
         0,          // Wall
@@ -262,7 +263,8 @@ namespace ascii_raster
     });
     static_assert(kLookColors.size() == static_cast<size_t>(Look::Count));
 
-    // Strength of that colour per look, from the editor background (0) to the full colour (1). (level by depth, weapons by firepower)
+    // Strength of that colour per look, from the editor background (0) to the full colour (1).
+    // (plain level surfaces and decorations dimmer than what matters in play, weapons by firepower)
     constexpr auto kLookTones = std::to_array<float>({
         1.0f,       // Overlay
         0.75f,      // Wall
@@ -329,7 +331,7 @@ namespace ascii_raster
         constexpr bool IsExitSpecial(const uint16_t special) { return special == 11 || special == 51 || special == 52 || special == 124; }
     }
 
-    // Pickups go by sprite, as `P_TouchSpecialThing` tells them apart, everything else by its flags right now.
+    // Pickups go by sprite, as `P_TouchSpecialThing` tells them apart, everything else by its current flags.
     inline Look ThingLook(const mj_thing_t& thing)
     {
         using namespace doom;
@@ -580,7 +582,7 @@ namespace ascii_raster
                     row[x] = look_glyph;
                     continue;
                 }
-                // Cells next to a monster stay blank, which sets the monster apart from what is behind it.
+                // Level cells next to a monster stay blank, which sets the monster apart from what is behind it.
                 if (!IsHeldWeapon(look) && (is_monster(x - 1, y) || is_monster(x + 1, y) || is_monster(x, y - 1) || is_monster(x, y + 1))) {
                     row[x] = ' ';
                     continue;
@@ -683,7 +685,13 @@ namespace ascii_raster
         const double g = grey + (g0 - grey) * kTrueSaturation;
         const double b = grey + (b0 - grey) * kTrueSaturation;
         const size_t luma = static_cast<size_t>((r0 * 299.0 + g0 * 587.0 + b0 * 114.0) / 1000.0);
-        const double scale = std::max(static_cast<double>(lift[luma]), kTrueMinPeak) / std::max({ r, g, b, 1.0 });
+        const double peak = std::max({ r, g, b });
+        if (peak <= 0.0) {
+            // A black cell has no hue to lift, so it gets grey ink at `kTrueMinPeak` instead of black on black.
+            const int ink = static_cast<int>((kTrueMinPeak * (kCubeLevels - 1) + 127.5) / 255.0);
+            return { ink, ink, ink };
+        }
+        const double scale = std::max(static_cast<double>(lift[luma]), kTrueMinPeak) / peak;
         const auto level = [scale](const double c) {
             return std::clamp(static_cast<int>((std::clamp(c * scale, 0.0, 255.0) * (kCubeLevels - 1) + 127.5) / 255.0), 0, kCubeLevels - 1);
         };
@@ -691,7 +699,7 @@ namespace ascii_raster
     }
 
     // Cube colour index per byte of `grid` for the true colour modes, given the average picture colour per cell.
-    // Blanks and line ends take the colour before them, as each colour change costs Scintilla a draw call.
+    // Blanks and line ends take the colour before them in the row, as each colour change costs Scintilla a draw call.
     inline void TrueColorRuns(const TextGrid& grid, const uint32_t* cell_bgra, std::vector<uint8_t>& out)
     {
         out.assign(static_cast<size_t>(grid.rows) * static_cast<size_t>(grid.stride), 0);
@@ -714,7 +722,7 @@ namespace ascii_raster
     constexpr double kBackdropScale{ 0.45 };       // keeps the backdrop well below the glyphs drawn on it
 
     // Backdrop of a cell for the backdrop mode as 0xBBGGRR, or `false` for cells left black.
-    // The level gets its picture colour lifted, darkened and snapped to steps of 17, which leaves 7 levels per channel. (sprites, sky and 2D parts stay on black)
+    // The level gets its picture colour lifted, darkened and snapped to steps of 17, which leaves 7 levels per channel. (the rest stays on black)
     inline bool BackdropColor(const Look look, const uint32_t bgra, uint32_t& bgr)
     {
         static const ToneLut lift = MakeGammaLut(kBackdropLiftGamma);
@@ -723,7 +731,7 @@ namespace ascii_raster
         }
         const auto dim = [](const uint32_t c) { return static_cast<uint32_t>(lift[c] * kBackdropScale) / 17 * 17; };
         bgr = dim((bgra >> 16) & 0xFF) | (dim((bgra >> 8) & 0xFF) << 8) | (dim(bgra & 0xFF) << 16);
-        return true;
+        return bgr != 0;
     }
 
 } // namespace ascii_raster

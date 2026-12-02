@@ -8,7 +8,6 @@ target_sources(${TARGET_NAME} PRIVATE
     "src/plugin_impl.cc"
     "src/plugin_impl.hh"
     "src/ascii_raster.hh"
-    "src/scintilla_utils.hh"
     "src/utils.hh"
 
     "vendor/npp/menuCmdID.h"
@@ -20,7 +19,7 @@ target_sources(${TARGET_NAME} PRIVATE
 
 target_compile_features(${TARGET_NAME} PRIVATE cxx_std_20)
 
-# SYSTEM keeps the vendored headers' warnings out of ours.
+# `SYSTEM` keeps the vendored headers' warnings out of ours.
 target_include_directories(${TARGET_NAME} SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/vendor")
 
 target_compile_definitions(${TARGET_NAME} PRIVATE
