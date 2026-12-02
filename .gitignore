@@ -7,4 +7,5 @@
 /out/
 /CMakeUserPresets.json
 *.[Ww][Aa][Dd]
+*.local.*
 !/resources/freedoom/freedoom1.wad
