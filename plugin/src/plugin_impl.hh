@@ -10,7 +10,7 @@
 class PluginImpl final {
 public:
     static constexpr std::wstring_view kPluginName{ L"NppDOOM" }; // [STEP 1] Here define your plugin name
-    static constexpr int kNumOfCommands{ 2 }; // [STEP 2] Here define the number of your plugin commands
+    static constexpr int kNumOfCommands{ 3 }; // [STEP 2] Here define the number of your plugin commands
 
 private:
     HINSTANCE _hInstDLL{};
@@ -97,6 +97,7 @@ public:
     static void COMMAND_Version();
 
     static void COMMAND_StartDOOM();
+    static void COMMAND_OpenIWADFolder();
     static void COMMAND_StopDOOM();
     static void COMMAND_PauseDOOM();
     static void COMMAND_ResumeDOOM();

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <numbers>
 #include <Windows.h>
+#include <shellapi.h>
 
 #include "mjdoom/mjdoom.h"
 #include "ascii_raster.hh"
@@ -1102,6 +1103,7 @@ void PluginImpl::pluginInit()
 
     _registerPluginCommand(0, L"Version", COMMAND_Version, false, nullptr);
     _registerPluginCommand(1, L"Run DOOM", COMMAND_StartDOOM, false, nullptr);
+    _registerPluginCommand(2, L"Open IWAD Folder", COMMAND_OpenIWADFolder, false, nullptr);
 }
 
 void PluginImpl::pluginCleanUp()
@@ -1228,6 +1230,14 @@ void PluginImpl::processNppNotifcation(const SCNotification& notify)
     }
 }
 
+// This plugin's folder under Notepad++'s plugin config folder, for user IWADs and the engine's `mjdoom` folder.
+static std::filesystem::path PluginConfigFolder()
+{
+    wchar_t npp_config_dir[MAX_PATH]{};
+    ::SendMessageW(PluginImpl::instance().getNppData()._nppHandle, NPPM_GETPLUGINSCONFIGDIR, MAX_PATH, reinterpret_cast<LPARAM>(npp_config_dir));
+    return std::filesystem::path(npp_config_dir) / "NppDOOM";
+}
+
 void PluginImpl::COMMAND_Version()
 {
     LOG_DEBUG("%s ENTER", __func__);
@@ -1307,14 +1317,17 @@ void PluginImpl::COMMAND_StartDOOM()
 
     {
         auto& ctx = *s_render_ctx;
-        wchar_t npp_config_dir[MAX_PATH]{};
-        ::SendMessageW(nppData._nppHandle, NPPM_GETPLUGINSCONFIGDIR, MAX_PATH, reinterpret_cast<LPARAM>(npp_config_dir));
-        const IWADSearchFolders iwad_folders{ std::filesystem::path(npp_config_dir) / "NppDOOM", ctx.resource_dir_path };
+        const IWADSearchFolders iwad_folders{ PluginConfigFolder(), ctx.resource_dir_path };
+        const std::filesystem::path engine_folder = iwad_folders.config / "mjdoom";
+        // The engine makes only the last folder of its path. (failing here only loses settings and saves)
+        if (std::error_code ec; !std::filesystem::create_directories(engine_folder, ec) && ec) {
+            LOG_DEBUG(L"couldn't make %ls", engine_folder.c_str());
+        }
         // Nothing may throw out of a menu command. (a path that isn't valid UTF-16, or no memory for the built-in IWAD)
         std::u8string config_dir;
         try {
             ctx.iwad = FindIWAD(iwad_folders);
-            config_dir = iwad_folders.config.u8string();
+            config_dir = engine_folder.u8string();
         }
         catch (const std::exception& e) {
             LOG_DEBUG("IWAD or config folder setup failed: %s", e.what());
@@ -1407,4 +1420,17 @@ void PluginImpl::COMMAND_PauseDOOM()
 void PluginImpl::COMMAND_ResumeDOOM()
 {
     s_render_ctx->flag_update_frame = true;
+}
+
+void PluginImpl::COMMAND_OpenIWADFolder()
+{
+    const HWND npp = PluginImpl::instance().getNppData()._nppHandle;
+    const std::filesystem::path folder = PluginConfigFolder();
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    // NOTE: `ShellExecuteW` returns a value above 32 on success, not a module handle.
+    if (ec || reinterpret_cast<INT_PTR>(::ShellExecuteW(npp, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+        LOG_DEBUG(L"couldn't open %ls", folder.c_str());
+        ::MessageBoxW(npp, (L"NppDOOM couldn't open " + folder.wstring()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
+    }
 }
