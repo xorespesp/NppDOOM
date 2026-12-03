@@ -10,6 +10,11 @@ if (NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "Unsupported platform.")
 endif()
 
+string(TOLOWER "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}" COMPILER_ARCH)
+if (DEFINED NPPDOOM_TARGET_ARCH AND NOT COMPILER_ARCH STREQUAL NPPDOOM_TARGET_ARCH)
+    message(FATAL_ERROR "The preset builds for ${NPPDOOM_TARGET_ARCH}, but the compiler builds for ${COMPILER_ARCH}. Use the matching developer environment.")
+endif()
+
 # Target names
 set(PLUGIN_TARGET_NAME ${PROJECT_NAME})
 set(ENGINE_TARGET_NAME mjdoom)

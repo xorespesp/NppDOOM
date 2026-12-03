@@ -7,10 +7,6 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "installDir": "${sourceDir}/out/install/${presetName}",
-      "architecture": {
-        "value": "x64",
-        "strategy": "external"
-      },
       "cacheVariables": {
         "CMAKE_C_COMPILER": "cl.exe",
         "CMAKE_CXX_COMPILER": "cl.exe"
@@ -22,17 +18,48 @@
       }
     },
     {
-      "name": "win64-rel",
-      "displayName": "W64-REL",
-      "inherits": "windows-base",
+      "name": "x64",
+      "hidden": true,
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "cacheVariables": {
+        "NPPDOOM_TARGET_ARCH": "x64"
+      }
+    },
+    {
+      "name": "x86",
+      "hidden": true,
+      "architecture": {
+        "value": "x86",
+        "strategy": "external"
+      },
+      "cacheVariables": {
+        "NPPDOOM_TARGET_ARCH": "x86"
+      }
+    },
+    {
+      "name": "arm64",
+      "hidden": true,
+      "architecture": {
+        "value": "arm64",
+        "strategy": "external"
+      },
+      "cacheVariables": {
+        "NPPDOOM_TARGET_ARCH": "arm64"
+      }
+    },
+    {
+      "name": "release",
+      "hidden": true,
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
     },
     {
-      "name": "win64-dbg",
-      "displayName": "W64-DBG",
-      "inherits": "windows-base",
+      "name": "debug",
+      "hidden": true,
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
@@ -45,8 +72,26 @@
       }
     },
     {
+      "name": "win64-rel",
+      "displayName": "WIN64-REL",
+      "inherits": [
+        "windows-base",
+        "x64",
+        "release"
+      ]
+    },
+    {
+      "name": "win64-dbg",
+      "displayName": "WIN64-DBG",
+      "inherits": [
+        "windows-base",
+        "x64",
+        "debug"
+      ]
+    },
+    {
       "name": "win64-rel-strict",
-      "displayName": "W64-REL (Strict)",
+      "displayName": "WIN64-REL (Strict)",
       "inherits": [
         "win64-rel",
         "strict"
@@ -54,9 +99,77 @@
     },
     {
       "name": "win64-dbg-strict",
-      "displayName": "W64-DBG (Strict)",
+      "displayName": "WIN64-DBG (Strict)",
       "inherits": [
         "win64-dbg",
+        "strict"
+      ]
+    },
+    {
+      "name": "win32-rel",
+      "displayName": "WIN32-REL",
+      "inherits": [
+        "windows-base",
+        "x86",
+        "release"
+      ]
+    },
+    {
+      "name": "win32-dbg",
+      "displayName": "WIN32-DBG",
+      "inherits": [
+        "windows-base",
+        "x86",
+        "debug"
+      ]
+    },
+    {
+      "name": "win32-rel-strict",
+      "displayName": "WIN32-REL (Strict)",
+      "inherits": [
+        "win32-rel",
+        "strict"
+      ]
+    },
+    {
+      "name": "win32-dbg-strict",
+      "displayName": "WIN32-DBG (Strict)",
+      "inherits": [
+        "win32-dbg",
+        "strict"
+      ]
+    },
+    {
+      "name": "arm64-rel",
+      "displayName": "ARM64-REL",
+      "inherits": [
+        "windows-base",
+        "arm64",
+        "release"
+      ]
+    },
+    {
+      "name": "arm64-dbg",
+      "displayName": "ARM64-DBG",
+      "inherits": [
+        "windows-base",
+        "arm64",
+        "debug"
+      ]
+    },
+    {
+      "name": "arm64-rel-strict",
+      "displayName": "ARM64-REL (Strict)",
+      "inherits": [
+        "arm64-rel",
+        "strict"
+      ]
+    },
+    {
+      "name": "arm64-dbg-strict",
+      "displayName": "ARM64-DBG (Strict)",
+      "inherits": [
+        "arm64-dbg",
         "strict"
       ]
     }
@@ -77,6 +190,38 @@
     {
       "name": "win64-dbg-strict",
       "configurePreset": "win64-dbg-strict"
+    },
+    {
+      "name": "win32-rel",
+      "configurePreset": "win32-rel"
+    },
+    {
+      "name": "win32-dbg",
+      "configurePreset": "win32-dbg"
+    },
+    {
+      "name": "win32-rel-strict",
+      "configurePreset": "win32-rel-strict"
+    },
+    {
+      "name": "win32-dbg-strict",
+      "configurePreset": "win32-dbg-strict"
+    },
+    {
+      "name": "arm64-rel",
+      "configurePreset": "arm64-rel"
+    },
+    {
+      "name": "arm64-dbg",
+      "configurePreset": "arm64-dbg"
+    },
+    {
+      "name": "arm64-rel-strict",
+      "configurePreset": "arm64-rel-strict"
+    },
+    {
+      "name": "arm64-dbg-strict",
+      "configurePreset": "arm64-dbg-strict"
     }
   ]
 }
