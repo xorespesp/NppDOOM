@@ -32,10 +32,10 @@ BOOL APIENTRY DllMain(
 // those functions which are called by Notepad++ plugin manager
 //
 
-extern "C" __declspec(dllexport) void setInfo(NppData notpadPlusData) {
+extern "C" __declspec(dllexport) void setInfo(NppData nppData) {
 	kExceptionGuard.invoke("plugin init", [&] {
 		auto& pluginInst{ PluginImpl::instance() };
-		pluginInst.setNppData(notpadPlusData);
+		pluginInst.setNppData(nppData);
 		pluginInst.pluginInit();
 	});
 }
@@ -51,7 +51,7 @@ extern "C" __declspec(dllexport) FuncItem* getFuncsArray(int* const pNumOfFuncs)
 
 extern "C" __declspec(dllexport) void beNotified(SCNotification* const pNotify) {
 	kExceptionGuard.invoke("notification", [&] {
-		PluginImpl::instance().processNppNotifcation(*pNotify);
+		PluginImpl::instance().processNppNotification(*pNotify);
 		switch (pNotify->nmhdr.code) {
 		case NPPN_SHUTDOWN:
 			PluginImpl::instance().pluginCleanUp();

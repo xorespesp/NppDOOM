@@ -65,7 +65,7 @@ public:
     //
     LRESULT processNppMessage(UINT uMsg, WPARAM wParam, LPARAM lParam);
 
-    void processNppNotifcation(const SCNotification& nppn);
+    void processNppNotification(const SCNotification& nppn);
 
 private:
 

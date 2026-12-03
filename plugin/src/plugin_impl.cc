@@ -25,8 +25,6 @@
 #include "iwad_source.hh"
 #include "nppdoom_version.h"
 
-#define UM_STOPDOOM (WM_APP + 0x9000)
-
 class DoomEngine;
 
 namespace 
@@ -1125,6 +1123,10 @@ void PluginImpl::pluginCleanUp()
     LOG_DEBUG("{} ENTER", __func__);
 
     s_key_hook.reset();
+    if (s_render_ctx && s_render_ctx->ticking) {
+        s_render_ctx->stop_requested = true;
+        return; // skips the reset, which unloads the engine module
+    }
     s_render_ctx.reset();
 }
 
@@ -1133,17 +1135,10 @@ LRESULT PluginImpl::processNppMessage(UINT uMsg, WPARAM wParam, LPARAM lParam)
     static_cast<void>(uMsg);
     static_cast<void>(wParam);
     static_cast<void>(lParam);
-
-    if (uMsg == UM_STOPDOOM)
-    {
-        LOG_DEBUG("UM_STOPDOOM RECV");
-        PluginImpl::COMMAND_StopDOOM();
-    }
-
     return TRUE;
 }
 
-void PluginImpl::processNppNotifcation(const SCNotification& notify)
+void PluginImpl::processNppNotification(const SCNotification& notify)
 {
     switch (notify.nmhdr.code) {
     case NPPN_BUFFERACTIVATED: 
