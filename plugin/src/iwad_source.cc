@@ -1,4 +1,5 @@
 #include "iwad_source.hh"
+#include "logger.hh"
 #include "resource.h"
 #include "utils.hh"
 
@@ -68,13 +69,13 @@ namespace
         const HGLOBAL loaded = resource ? ::LoadResource(module, resource) : nullptr;
         const void* zip_bytes = loaded ? ::LockResource(loaded) : nullptr;
         if (!zip_bytes) {
-            LOG_DEBUG("built-in IWAD resource not found (last err = {})", ::GetLastError());
+            LOG_WARN("built-in IWAD resource not found (last err = {})", ::GetLastError());
             return {};
         }
 
         mz_zip_archive zip{};
         if (!::mz_zip_reader_init_mem(&zip, zip_bytes, ::SizeofResource(module, resource), 0)) {
-            LOG_DEBUG("built-in IWAD archive unreadable");
+            LOG_WARN("built-in IWAD archive unreadable");
             return {};
         }
         const std::unique_ptr<mz_zip_archive, decltype(&::mz_zip_reader_end)> close_zip{ &zip, &::mz_zip_reader_end };
@@ -82,12 +83,12 @@ namespace
         // The build zips the one IWAD file, and the engine takes sizes up to `INT_MAX`.
         mz_zip_archive_file_stat stat{};
         if (::mz_zip_reader_get_num_files(&zip) != 1 || !::mz_zip_reader_file_stat(&zip, 0, &stat) || stat.m_uncomp_size > INT_MAX) {
-            LOG_DEBUG("built-in IWAD archive holds something else");
+            LOG_WARN("built-in IWAD archive holds something else");
             return {};
         }
         std::vector<std::byte> data(static_cast<size_t>(stat.m_uncomp_size));
         if (!::mz_zip_reader_extract_to_mem(&zip, 0, data.data(), data.size(), 0)) {
-            LOG_DEBUG("built-in IWAD failed to unpack");
+            LOG_WARN("built-in IWAD failed to unpack");
             return {};
         }
 

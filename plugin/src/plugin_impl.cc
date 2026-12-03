@@ -1,5 +1,8 @@
 #include "plugin_impl.hh"
 #include "npp/menuCmdID.h"
+#include "logger.hh"
+#include "npp_utils.hh"
+#include "sci_control.hh"
 #include "utils.hh"
 
 #include <atomic>
@@ -8,15 +11,10 @@
 #include <chrono>
 #include <ranges>
 #include <span>
-#include <thread>
-#include <random>
-#include <limits>
 #include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <vector>
-#include <cmath>
-#include <numbers>
 #include <Windows.h>
 #include <shellapi.h>
 
@@ -29,6 +27,8 @@ class DoomEngine;
 
 namespace 
 {
+    namespace sci = npp_utils::sci;
+
     // Text grid aspect ratio. (DOOM's 320x200 frame is meant for a 4:3 screen)
     constexpr double kTargetAspect{ 4.0 / 3.0 };
     constexpr int kMinGridCols{ 16 }, kMinGridRows{ 8 };
@@ -43,7 +43,7 @@ namespace
         SurfaceDebug,   // space cells coloured from the G-buffer (the level as a view-space normal map, the rest by look), 2D parts in their picture colour
     };
 
-    // Styled modes colour their text through Scintilla styles, which split text segments and so cost a draw call per run.
+    // Styled modes colour their text through Scintilla styles.
     constexpr bool IsStyledMode(const RenderMode mode)
     {
         return mode == RenderMode::Highlight || mode == RenderMode::TrueColor || mode == RenderMode::Backdrop;
@@ -70,7 +70,6 @@ namespace
     constexpr int kLookStyleBase{ 1 };
 
     // True colour styles, one per `ascii_raster::CubeColor` index, after Scintilla's predefined styles.
-    // NOTE: Styles above 127 work. (`SCI_SETSTYLINGEX` takes `char` bytes but reads them unsigned)
     constexpr int kTrueStyleBase{ STYLE_LASTPREDEFINED + 1 };
     static_assert(kTrueStyleBase + ascii_raster::kCubeLevels * ascii_raster::kCubeLevels * ascii_raster::kCubeLevels - 1 <= STYLE_MAX);
 
@@ -83,13 +82,24 @@ namespace
 
     constexpr int kColorLevels{ 6 };            // per channel, 6x6x6 = 216 colours
     constexpr int kFallbackIndicator{ 9 };      // only used when `NPPM_ALLOCATEINDICATOR` fails
+    constexpr std::chrono::milliseconds kFrameInterval{ 30 };
     constexpr std::chrono::milliseconds kStatsInterval{ 1000 };   // how often render stats reach the log and the status bar
 
     // Text conversion tuning
     constexpr double kGamma{ 0.6 };             // global contrast curve, lifts DOOM's dark scenes
     constexpr float kTextureMix{ 0.3f };        // share of texture brightness in wall and flat tones
 
-    int s_block_indicator{ -1 };
+    // Indicator id for the colour boxes, allocated from Notepad++ once per session. (an allocation can't be given back)
+    int AllocateBlockIndicatorId()
+    {
+        static const int id = [] {
+            const std::optional<int> allocated = npp_utils::allocate_indicator_ids(PluginImpl::instance().getNppData()._nppHandle, 1);
+            LOG_DEBUG("block indicator = {} (allocated {})", allocated.value_or(kFallbackIndicator), allocated.has_value());
+            return allocated.value_or(kFallbackIndicator);
+        }();
+        return id;
+    }
+
     std::array<bool, 256> s_swallowed_keys{};       // keys DOOM let go of while still physically down, per virtual key
 
     bool& SwallowedKey(const DWORD vk) { return s_swallowed_keys[vk & 0xFF]; }
@@ -109,27 +119,14 @@ namespace
             return level * 255 / (kColorLevels - 1);
         };
         const uint32_t b = bgra & 0xFF, g = (bgra >> 8) & 0xFF, r = (bgra >> 16) & 0xFF;
-        // NOTE: Scintilla colours are 0xBBGGRR. `SC_INDICVALUEBIT` keeps black visible. (an indicator value of 0 means no indicator)
         return SC_INDICVALUEBIT | q(r) | (q(g) << 8) | (q(b) << 16);
-    }
-
-    // Calls `fn(begin, end)` for each run [begin, end) of consecutive equal values in `values`.
-    template <std::ranges::random_access_range Values, class Fn>
-    void ForEachEqualValueRun(const Values& values, Fn&& fn)
-    {
-        const size_t size = std::ranges::size(values);
-        for (size_t begin = 0, end = 0; begin < size; begin = end) {
-            end = begin + 1;
-            while (end < size && values[end] == values[begin]) { ++end; }
-            fn(begin, end);
-        }
     }
 
     template <std::ranges::random_access_range Values>
     long long CountEqualValueRuns(const Values& values)
     {
         long long runs = 0;
-        ForEachEqualValueRun(values, [&runs](size_t, size_t) { ++runs; });
+        utils::for_each_run(values, [&runs](size_t, size_t) { ++runs; });
         return runs;
     }
 
@@ -146,9 +143,9 @@ namespace
     // What the text grid is fitted to. (a change in any of these fits it again)
     struct GridKey final
     {
-        sptr_t zoom{ 0 };
-        sptr_t text_w{ 0 }, text_h{ 0 };            // width of 10 cells and the line height (font changes count too)
-        sptr_t padding{ 0 };                        // text area padding left and right
+        int zoom{ 0 };
+        int text_w{ 0 }, text_h{ 0 };               // width of 10 cells and the line height (font changes count too)
+        int padding{ 0 };                           // text area padding left and right
         LONG client_w{ -1 }, client_h{ -1 };
         bool operator==(const GridKey&) const = default;
     };
@@ -170,12 +167,11 @@ namespace
         std::vector<ascii_raster::Look> cell_looks;     // look of each cell, for the highlight and backdrop modes
         std::vector<uint8_t> cube_bytes;                // `ascii_raster::CubeColor` index of every document byte, for the true colour modes
 
-        std::atomic_bool flag_update_frame{ false };
+        std::atomic_bool paused{ true };                // no engine ticks
         bool ticking{ false };                          // the engine timer is inside `MJ_Tick`
         bool stop_requested{ false };                   // a pending stop, asked for where DOOM can't stop yet (inside the tick or an exception guard); the timer or the menu command does it
 
         uintptr_t active_scintilla_buffer_id{ 0 };
-        HWND active_scintilla_hwnd{ nullptr };
 
         std::filesystem::path plugin_image_path;
         std::filesystem::path resource_dir_path;
@@ -192,13 +188,15 @@ namespace
         bool block_view_applied{ false };
         bool doom_view_applied{ false };
         bool saved_caret_line_set{ false };
-        SciFnDirect sci_fn{ nullptr };
-        sptr_t sci_ptr{ 0 };
-        sptr_t saved_layout_cache{ 0 };
-        sptr_t saved_indentation_guides{ 0 };
-        sptr_t saved_view_ws{ 0 }, saved_view_eol{ 0 }, saved_edge_mode{ 0 };
-        sptr_t saved_caret_line_back{ 0 };
-        sptr_t doom_document{ 0 };                      // `SCI_GETDOCPOINTER` of the DOOM buffer
+        const int block_indicator_id{ AllocateBlockIndicatorId() };
+        npp_utils::sci_control editor;                  // the view DOOM runs in
+        sci::line_cache saved_layout_cache{};
+        sci::indent_view saved_indentation_guides{};
+        sci::white_space saved_view_ws{};
+        bool saved_view_eol{ false };
+        sci::edge_visual_style saved_edge_mode{};
+        sci::colour_alpha saved_caret_line_back{ 0 };
+        void* doom_document{ nullptr };                 // document of the DOOM buffer
         FrameStats stats;
         std::optional<Clock::time_point> last_frame_tp; // start of the previous frame
         std::wstring render_stats;                      // latest stats line for the status bar
@@ -227,12 +225,6 @@ namespace
             }
         }
 
-        // Direct call into the Scintilla view, skipping the window message dispatch.
-        sptr_t Sci(const unsigned int msg, const uptr_t wParam = 0, const sptr_t lParam = 0) const
-        {
-            return sci_fn(sci_ptr, msg, wParam, lParam);
-        }
-
         // The text frame, or another buffer laid out like the document, such as its styles.
         ascii_raster::TextGrid GridWithDocumentLayout(std::vector<char>& bytes) { return { cols, rows, stride, bytes }; }
         ascii_raster::TextGrid TextFrameGrid() { return GridWithDocumentLayout(text_frame_buffer); }
@@ -246,36 +238,38 @@ namespace
         }
 
         // Frame bytes the document holds, without the last line end. (a document of `rows` lines)
-        size_t DocumentLength() const { return text_frame_buffer.empty() ? 0 : text_frame_buffer.size() - 1; }
+        std::string_view DocumentText() const
+        {
+            const auto text = std::span(text_frame_buffer).first(text_frame_buffer.empty() ? 0 : text_frame_buffer.size() - 1);
+            return { text.data(), text.size() };
+        }
 
         // Replaces the whole document with `text_frame_buffer` and drops every colour cell.
         void ReplaceWholeDocument()
         {
-            Sci(SCI_SETTARGETRANGE, 0, Sci(SCI_GETLENGTH));
-            Sci(SCI_REPLACETARGET, DocumentLength(), reinterpret_cast<sptr_t>(text_frame_buffer.data()));
-            if (s_block_indicator >= 0) {
-                Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
-                Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
-            }
+            editor.target_whole_document();
+            editor.replace_target(DocumentText());
+            editor.set_indicator_current(block_indicator_id);
+            editor.indicator_clear_range(0, editor.get_length());
             std::fill(prev_cell_values.begin(), prev_cell_values.end(), 0);
-            Sci(SCI_SETFIRSTVISIBLELINE, 0);
-            Sci(SCI_SETXOFFSET, 0);
+            editor.set_first_visible_line(0);
+            editor.set_x_offset(0);
         }
 
         // Fits a 4:3 grid into the visible area at the current zoom. (zooming the editor trades glyph size for detail)
         // Cheap to call every frame. (recomputed only when the `GridKey` changes)
         void EnsureGrid()
         {
-            const COLORREF back = static_cast<COLORREF>(Sci(SCI_STYLEGETBACK, STYLE_DEFAULT));
+            const COLORREF back = static_cast<COLORREF>(editor.style_get_back(STYLE_DEFAULT));
             dark_background = (GetRValue(back) * 299 + GetGValue(back) * 587 + GetBValue(back) * 114) < 128 * 1000;
 
             GridKey key;
-            key.zoom = Sci(SCI_GETZOOM);
-            key.text_w = Sci(SCI_TEXTWIDTH, STYLE_DEFAULT, reinterpret_cast<sptr_t>("0000000000"));
-            key.text_h = Sci(SCI_TEXTHEIGHT, 0);
-            key.padding = Sci(SCI_GETMARGINLEFT) + Sci(SCI_GETMARGINRIGHT);
+            key.zoom = editor.get_zoom();
+            key.text_w = editor.text_width(STYLE_DEFAULT, "0000000000");
+            key.text_h = editor.text_height(0);
+            key.padding = editor.get_margin_left() + editor.get_margin_right();
             RECT rc{};
-            ::GetClientRect(active_scintilla_hwnd, &rc);
+            ::GetClientRect(editor.get_hwnd(), &rc);
             key.client_w = rc.right - rc.left;
             key.client_h = rc.bottom - rc.top;
             if (key == grid_key && !text_frame_buffer.empty()) { return; }
@@ -286,13 +280,13 @@ namespace
             const double cell_h = static_cast<double>(key.text_h);
             if (cell_w <= 0.0 || cell_h <= 0.0) { return; }
 
-            sptr_t margins_w = Sci(SCI_GETMARGINLEFT) + Sci(SCI_GETMARGINRIGHT);
-            for (int i = 0, n = static_cast<int>(Sci(SCI_GETMARGINS)); i < n; ++i) {
-                margins_w += Sci(SCI_GETMARGINWIDTHN, static_cast<uptr_t>(i));
+            int margins_w = editor.get_margin_left() + editor.get_margin_right();
+            for (int i = 0, n = editor.get_margins(); i < n; ++i) {
+                margins_w += editor.get_margin_width_n(i);
             }
             // Leaves one column spare, since the line number margin can grow by a digit once the grid is written.
             const int avail_cols = static_cast<int>(static_cast<double>(key.client_w - margins_w) / cell_w) - 1;
-            const int avail_rows = static_cast<int>(Sci(SCI_LINESONSCREEN));
+            const int avail_rows = static_cast<int>(editor.lines_on_screen());
 
             int new_cols = avail_cols, new_rows = avail_rows;
             if (avail_cols * cell_w > avail_rows * cell_h * kTargetAspect) {
@@ -332,28 +326,28 @@ namespace
         void ApplyBlockViewSettings()
         {
             if (block_view_applied) { return; }
-            saved_layout_cache = Sci(SCI_GETLAYOUTCACHE);
+            saved_layout_cache = editor.get_layout_cache();
 
             // NOTE: Hiding the text style to skip drawing spaces doesn't work,
             // since hidden text gets zero width and the indicator boxes vanish with it.
-            if (saved_layout_cache < SC_CACHE_PAGE) {
-                Sci(SCI_SETLAYOUTCACHE, SC_CACHE_PAGE);         // text never changes, keep line layouts
+            if (saved_layout_cache < sci::line_cache::page) {
+                editor.set_layout_cache(sci::line_cache::page);  // text never changes, keep line layouts
             }
-            Sci(SCI_INDICSETSTYLE, static_cast<uptr_t>(s_block_indicator), INDIC_FULLBOX);
-            Sci(SCI_INDICSETFLAGS, static_cast<uptr_t>(s_block_indicator), SC_INDICFLAG_VALUEFORE);
-            Sci(SCI_INDICSETALPHA, static_cast<uptr_t>(s_block_indicator), SC_ALPHA_OPAQUE);
-            Sci(SCI_INDICSETOUTLINEALPHA, static_cast<uptr_t>(s_block_indicator), SC_ALPHA_OPAQUE);
-            Sci(SCI_INDICSETUNDER, static_cast<uptr_t>(s_block_indicator), FALSE);
+            editor.indic_set_style(block_indicator_id, sci::indicator_style::full_box);
+            editor.indic_set_flags(block_indicator_id, sci::indic_flag::value_fore);
+            editor.indic_set_alpha(block_indicator_id, sci::alpha::opaque);
+            editor.indic_set_outline_alpha(block_indicator_id, sci::alpha::opaque);
+            editor.indic_set_under(block_indicator_id, false);
             block_view_applied = true;
-            LOG_DEBUG("block view settings applied (indicator {}, layout cache {} -> {})",
-                s_block_indicator, saved_layout_cache, Sci(SCI_GETLAYOUTCACHE));
+            LOG_DEBUG("block view settings applied (indicator {}, layout cache {} -> {})"
+                , block_indicator_id, static_cast<int>(saved_layout_cache), static_cast<int>(editor.get_layout_cache()));
         }
 
         // Puts the layout cache back, leaving the indicator style. (the indicator is ours)
         void RestoreViewSettings()
         {
             if (!block_view_applied) { return; }
-            Sci(SCI_SETLAYOUTCACHE, static_cast<uptr_t>(saved_layout_cache));
+            editor.set_layout_cache(saved_layout_cache);
             block_view_applied = false;
             LOG_DEBUG("block view settings restored");
         }
@@ -361,16 +355,15 @@ namespace
         // Defines a style per look on the editor's font, coloured for the current theme.
         void ApplyHighlightStyles()
         {
-            std::array<char, 256> font{};
-            Sci(SCI_STYLEGETFONT, STYLE_DEFAULT, reinterpret_cast<sptr_t>(font.data()));
-            const sptr_t size = Sci(SCI_STYLEGETSIZEFRACTIONAL, STYLE_DEFAULT);
-            const sptr_t back = Sci(SCI_STYLEGETBACK, STYLE_DEFAULT);
-            const sptr_t plain = Sci(SCI_STYLEGETFORE, STYLE_DEFAULT);
+            const std::string font = editor.style_get_font(STYLE_DEFAULT);
+            const int size = editor.style_get_size_fractional(STYLE_DEFAULT);
+            const sci::colour back = editor.style_get_back(STYLE_DEFAULT);
+            const sci::colour plain = editor.style_get_fore(STYLE_DEFAULT);
             const auto define = [&](const int style, const COLORREF fore) {
-                Sci(SCI_STYLESETFONT, static_cast<uptr_t>(style), reinterpret_cast<sptr_t>(font.data()));
-                Sci(SCI_STYLESETSIZEFRACTIONAL, static_cast<uptr_t>(style), size);
-                Sci(SCI_STYLESETBACK, static_cast<uptr_t>(style), back);
-                Sci(SCI_STYLESETFORE, static_cast<uptr_t>(style), static_cast<sptr_t>(fore));
+                editor.style_set_font(style, font.c_str());
+                editor.style_set_size_fractional(style, size);
+                editor.style_set_back(style, back);
+                editor.style_set_fore(style, static_cast<sci::colour>(fore));
             };
             const COLORREF back_rgb = static_cast<COLORREF>(back), plain_rgb = static_cast<COLORREF>(plain);
             // From the background toward the look's colour. (a stronger tone stands out more on any theme)
@@ -392,20 +385,19 @@ namespace
         // Black like a terminal in any theme.
         void ApplyTrueColorStyles()
         {
-            std::array<char, 256> font{};
-            Sci(SCI_STYLEGETFONT, STYLE_DEFAULT, reinterpret_cast<sptr_t>(font.data()));
-            const sptr_t size = Sci(SCI_STYLEGETSIZEFRACTIONAL, STYLE_DEFAULT);
+            const std::string font = editor.style_get_font(STYLE_DEFAULT);
+            const int size = editor.style_get_size_fractional(STYLE_DEFAULT);
             constexpr int levels = ascii_raster::kCubeLevels;
             for (int r = 0; r < levels; ++r) {
                 for (int g = 0; g < levels; ++g) {
                     for (int b = 0; b < levels; ++b) {
                         const int style = kTrueStyleBase + ascii_raster::CubeColor{ r, g, b }.Index();
                         const auto channel = [](const int level) { return static_cast<BYTE>(level * 255 / (levels - 1)); };
-                        Sci(SCI_STYLESETFONT, static_cast<uptr_t>(style), reinterpret_cast<sptr_t>(font.data()));
-                        Sci(SCI_STYLESETSIZEFRACTIONAL, static_cast<uptr_t>(style), size);
-                        Sci(SCI_STYLESETBACK, static_cast<uptr_t>(style), static_cast<sptr_t>(RGB(0, 0, 0)));
-                        Sci(SCI_STYLESETFORE, static_cast<uptr_t>(style), static_cast<sptr_t>(RGB(channel(r), channel(g), channel(b))));
-                        Sci(SCI_STYLESETEOLFILLED, static_cast<uptr_t>(style), TRUE);    // whole rows stay black
+                        editor.style_set_font(style, font.c_str());
+                        editor.style_set_size_fractional(style, size);
+                        editor.style_set_back(style, static_cast<sci::colour>(RGB(0, 0, 0)));
+                        editor.style_set_fore(style, static_cast<sci::colour>(RGB(channel(r), channel(g), channel(b))));
+                        editor.style_set_eol_filled(style, true);    // whole rows stay black
                     }
                 }
             }
@@ -416,12 +408,12 @@ namespace
         void ApplyDoomViewSettings()
         {
             if (doom_view_applied) { return; }
-            saved_view_ws = Sci(SCI_GETVIEWWS);
-            saved_view_eol = Sci(SCI_GETVIEWEOL);
-            saved_edge_mode = Sci(SCI_GETEDGEMODE);
-            Sci(SCI_SETVIEWWS, SCWS_INVISIBLE);
-            Sci(SCI_SETVIEWEOL, FALSE);
-            Sci(SCI_SETEDGEMODE, EDGE_NONE);
+            saved_view_ws = editor.get_view_ws();
+            saved_view_eol = editor.get_view_eol();
+            saved_edge_mode = editor.get_edge_mode();
+            editor.set_view_ws(sci::white_space::invisible);
+            editor.set_view_eol(false);
+            editor.set_edge_mode(sci::edge_visual_style::none);
             HideRestyledDecorations(true);
             doom_view_applied = true;
         }
@@ -430,18 +422,18 @@ namespace
         // Unless `take_all`, a decoration that is already hidden keeps its saved value.
         void HideRestyledDecorations(const bool take_all)
         {
-            const sptr_t guides = Sci(SCI_GETINDENTATIONGUIDES);
-            if (take_all || guides != SC_IV_NONE) {
+            const sci::indent_view guides = editor.get_indentation_guides();
+            if (take_all || guides != sci::indent_view::none) {
                 saved_indentation_guides = guides;
-                Sci(SCI_SETINDENTATIONGUIDES, SC_IV_NONE);
+                editor.set_indentation_guides(sci::indent_view::none);
             }
             // The current line highlight wins over style backgrounds. (a band over the black of the true colour modes)
             // NOTE: It shows exactly when its element colour is set. (restoring it needs the colour itself)
-            const bool caret_line_set = Sci(SCI_GETELEMENTISSET, SC_ELEMENT_CARET_LINE_BACK) != 0;
+            const bool caret_line_set = editor.get_element_is_set(sci::element::caret_line_back);
             if (take_all || caret_line_set) {
                 saved_caret_line_set = caret_line_set;
-                saved_caret_line_back = Sci(SCI_GETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK);
-                Sci(SCI_RESETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK);
+                saved_caret_line_back = editor.get_element_colour(sci::element::caret_line_back);
+                editor.reset_element_colour(sci::element::caret_line_back);
             }
         }
 
@@ -449,30 +441,30 @@ namespace
         void RestoreDoomViewSettings()
         {
             if (!doom_view_applied) { return; }
-            if (Sci(SCI_GETINDENTATIONGUIDES) == SC_IV_NONE) {
-                Sci(SCI_SETINDENTATIONGUIDES, static_cast<uptr_t>(saved_indentation_guides));
+            if (editor.get_indentation_guides() == sci::indent_view::none) {
+                editor.set_indentation_guides(saved_indentation_guides);
             }
-            if (saved_caret_line_set && !Sci(SCI_GETELEMENTISSET, SC_ELEMENT_CARET_LINE_BACK)) {
-                Sci(SCI_SETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK, saved_caret_line_back);
+            if (saved_caret_line_set && !editor.get_element_is_set(sci::element::caret_line_back)) {
+                editor.set_element_colour(sci::element::caret_line_back, saved_caret_line_back);
             }
-            if (Sci(SCI_GETVIEWWS) == SCWS_INVISIBLE) { Sci(SCI_SETVIEWWS, static_cast<uptr_t>(saved_view_ws)); }
-            if (!Sci(SCI_GETVIEWEOL)) { Sci(SCI_SETVIEWEOL, static_cast<uptr_t>(saved_view_eol)); }
-            if (Sci(SCI_GETEDGEMODE) == EDGE_NONE) { Sci(SCI_SETEDGEMODE, static_cast<uptr_t>(saved_edge_mode)); }
+            if (editor.get_view_ws() == sci::white_space::invisible) { editor.set_view_ws(saved_view_ws); }
+            if (!editor.get_view_eol()) { editor.set_view_eol(saved_view_eol); }
+            if (editor.get_edge_mode() == sci::edge_visual_style::none) { editor.set_edge_mode(saved_edge_mode); }
             doom_view_applied = false;
         }
 
         // The block indicator as an opaque box under the text, for the backdrop mode.
         void ApplyBackdropSettings()
         {
-            Sci(SCI_INDICSETSTYLE, static_cast<uptr_t>(s_block_indicator), INDIC_FULLBOX);
-            Sci(SCI_INDICSETFLAGS, static_cast<uptr_t>(s_block_indicator), SC_INDICFLAG_VALUEFORE);
-            Sci(SCI_INDICSETALPHA, static_cast<uptr_t>(s_block_indicator), SC_ALPHA_OPAQUE);
-            Sci(SCI_INDICSETOUTLINEALPHA, static_cast<uptr_t>(s_block_indicator), SC_ALPHA_OPAQUE);
-            Sci(SCI_INDICSETUNDER, static_cast<uptr_t>(s_block_indicator), TRUE);
+            editor.indic_set_style(block_indicator_id, sci::indicator_style::full_box);
+            editor.indic_set_flags(block_indicator_id, sci::indic_flag::value_fore);
+            editor.indic_set_alpha(block_indicator_id, sci::alpha::opaque);
+            editor.indic_set_outline_alpha(block_indicator_id, sci::alpha::opaque);
+            editor.indic_set_under(block_indicator_id, true);
         }
 
         // Styles and indicator settings of the current mode.
-        // NOTE: They belong to the view, and Notepad++ clears all styles (`SCI_STYLECLEARALL`) on buffer activation and on restyles.
+        // NOTE: Notepad++ clears all styles (`SCI_STYLECLEARALL`) on buffer activation and on restyles.
         void ApplyModeSetup()
         {
             if (applied_mode == RenderMode::Highlight) {
@@ -497,24 +489,22 @@ namespace
         // Hands the DOOM document back as plain editable text once DOOM stops, if it is still in the view.
         void ReleaseFrameDocument()
         {
-            if (Sci(SCI_GETDOCPOINTER) != doom_document) { return; }
-            Sci(SCI_SETREADONLY, FALSE);
+            if (editor.get_doc_pointer() != doom_document) { return; }
+            editor.set_read_only(false);
             // With undo collection, text typed into it later marks it modified. (closing it asks first)
-            Sci(SCI_SETUNDOCOLLECTION, TRUE);
-            Sci(SCI_EMPTYUNDOBUFFER);
+            editor.set_undo_collection(true);
+            editor.empty_undo_buffer();
             ClearStyles();
-            if (s_block_indicator >= 0) {
-                Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
-                Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
-            }
+            editor.set_indicator_current(block_indicator_id);
+            editor.indicator_clear_range(0, editor.get_length());
         }
 
         // Back to style 0 everywhere.
         void ClearStyles()
         {
-            style_bytes.assign(static_cast<size_t>(Sci(SCI_GETLENGTH)), 0);
-            Sci(SCI_STARTSTYLING, 0, 0);
-            Sci(SCI_SETSTYLINGEX, style_bytes.size(), reinterpret_cast<sptr_t>(style_bytes.data()));
+            style_bytes.assign(static_cast<size_t>(editor.get_length()), 0);
+            editor.start_styling(0);
+            editor.set_styling_ex(style_bytes);
         }
 
         void SwitchRenderMode(const RenderMode mode)
@@ -527,8 +517,8 @@ namespace
                 ClearStyles();
             }
             if (old_mode == RenderMode::Backdrop) {
-                Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
-                Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
+                editor.set_indicator_current(block_indicator_id);
+                editor.indicator_clear_range(0, editor.get_length());
             }
             if (mode == RenderMode::SurfaceDebug) {
                 FillTextCells(' ');
@@ -536,8 +526,8 @@ namespace
                 ApplyBlockViewSettings();
             }
             else if (old_mode == RenderMode::SurfaceDebug) {
-                Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
-                Sci(SCI_INDICATORCLEARRANGE, 0, Sci(SCI_GETLENGTH));
+                editor.set_indicator_current(block_indicator_id);
+                editor.indicator_clear_range(0, editor.get_length());
                 RestoreViewSettings();
             }
             ApplyModeSetup();
@@ -569,10 +559,7 @@ namespace
         {
             const HWND npp = PluginImpl::instance().getNppData()._nppHandle;
             if (static_cast<uintptr_t>(::SendMessageW(npp, NPPM_GETCURRENTBUFFERID, 0, 0)) != active_scintilla_buffer_id) { return; }
-            int lang = 0;
-            ::SendMessageW(npp, NPPM_GETCURRENTLANGTYPE, 0, reinterpret_cast<LPARAM>(&lang));
-            std::wstring desc(static_cast<size_t>(::SendMessageW(npp, NPPM_GETLANGUAGEDESC, static_cast<WPARAM>(lang), 0)), L'\0');
-            ::SendMessageW(npp, NPPM_GETLANGUAGEDESC, static_cast<WPARAM>(lang), reinterpret_cast<LPARAM>(desc.data()));
+            const std::wstring desc = npp_utils::get_current_language_description(npp);
             ::SendMessageW(npp, NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(desc.c_str()));
         }
 
@@ -626,61 +613,62 @@ namespace
 class DoomEngine final
 {
 public:
-    static void Present(void* /*user*/, const mj_frame_t* frame_ptr) noexcept
+    static void Present(void* userctx, const mj_frame_t* frame_ptr) noexcept
     {
         const mj_frame_t& frame = *frame_ptr;
-        auto& ctx = *s_render_ctx;
-        if (ctx.Sci(SCI_GETDOCPOINTER) != ctx.doom_document) { return; }   // a view showing another document keeps it
+        auto& render_ctx = *static_cast<RenderContext*>(userctx);
+        if (render_ctx.editor.get_doc_pointer() != render_ctx.doom_document) { return; }   // a view showing another document keeps it
         const Clock::time_point begin_tp = Clock::now();
-        ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, FALSE, 0);
+        ::SendMessageW(render_ctx.editor.get_hwnd(), WM_SETREDRAW, FALSE, 0);
         // NOTE: Only a zero event mask keeps the frame write silent.
-        // A change is notified if any of its flags is in the mask, and plugins widen the mask. (e.g: ComparePlus adds `SC_PERFORMED_USER`, which every indicator fill carries)
+        // Plugins widen the mask. (e.g: ComparePlus adds `SC_PERFORMED_USER`, which every indicator fill carries)
         // Each notification reaches Notepad++ and every plugin. (about 10 ms a frame for the fills alone)
-        const sptr_t org_event_mask = ctx.Sci(SCI_GETMODEVENTMASK);
-        ctx.Sci(SCI_SETMODEVENTMASK, 0);
+        const sci::modification_flags org_event_mask = render_ctx.editor.get_mod_event_mask();
+        render_ctx.editor.set_mod_event_mask(sci::modification_flags::none);
         // Read-only between frames. (keys, pastes and other plugins can't edit it)
-        ctx.Sci(SCI_SETREADONLY, FALSE);
+        render_ctx.editor.set_read_only(false);
         Clock::time_point setup_tp = begin_tp, converted_tp = begin_tp;
         bool drawn = false;
         kExceptionGuard.invoke("frame drawing", [&] {
-            ctx.EnsureGrid();
-            ctx.SwitchRenderMode(ctx.surface_debug ? RenderMode::SurfaceDebug : ctx.chosen_mode);
+            render_ctx.EnsureGrid();
+            render_ctx.SwitchRenderMode(render_ctx.surface_debug ? RenderMode::SurfaceDebug : render_ctx.chosen_mode);
             setup_tp = Clock::now();
-            converted_tp = ctx.applied_mode == RenderMode::SurfaceDebug
-                ? _drawColorCells(frame)
-                : _drawText(frame);
+            converted_tp = render_ctx.applied_mode == RenderMode::SurfaceDebug
+                ? _drawColorCells(render_ctx, frame)
+                : _drawText(render_ctx, frame);
             // NOTE: The view can still scroll, as "scroll beyond last line" lets it move past the frame's last row.
-            if (ctx.Sci(SCI_GETFIRSTVISIBLELINE) != 0) {
-                ctx.Sci(SCI_SETFIRSTVISIBLELINE, 0);
+            if (render_ctx.editor.get_first_visible_line() != 0) {
+                render_ctx.editor.set_first_visible_line(0);
             }
             drawn = true;
         });
-        ctx.Sci(SCI_SETREADONLY, TRUE);
-        ctx.Sci(SCI_SETMODEVENTMASK, static_cast<uptr_t>(org_event_mask));
+        render_ctx.editor.set_read_only(true);
+        render_ctx.editor.set_mod_event_mask(org_event_mask);
         const Clock::time_point sci_tp = Clock::now();
-        ::SendMessageW(ctx.active_scintilla_hwnd, WM_SETREDRAW, TRUE, 0);
-        ::InvalidateRect(ctx.active_scintilla_hwnd, NULL, FALSE);
-        ::UpdateWindow(ctx.active_scintilla_hwnd); // paint right away so its cost shows up in the stats
+        ::SendMessageW(render_ctx.editor.get_hwnd(), WM_SETREDRAW, TRUE, 0);
+        ::InvalidateRect(render_ctx.editor.get_hwnd(), NULL, FALSE);
+        ::UpdateWindow(render_ctx.editor.get_hwnd()); // paint right away so its cost shows up in the stats
         if (drawn) {
             kExceptionGuard.invoke("frame stats", [&] {
-                _accumulateStats(begin_tp, setup_tp, converted_tp, sci_tp, Clock::now());
+                _accumulateStats(render_ctx, begin_tp, setup_tp, converted_tp, sci_tp, Clock::now());
             });
         }
     }
 
     // Quit from the menu or a fatal error, called inside `MJ_Create` / `MJ_Tick`. (which then return 0)
-    static void OnExit(void* /*user*/, int code, const mj_u8char_t* message) noexcept
+    static void OnExit(void* userctx, int code, const mj_u8char_t* message) noexcept
     {
+        auto& render_ctx = *static_cast<RenderContext*>(userctx);
         kExceptionGuard.invoke("engine exit", [&] {
             const std::wstring text = message ? utils::string::utf8_to_wide(message) : L"";
-            LOG_DEBUG(L"----- ENGINE EXIT ({}) {}", code, text);
+            LOG_INFO(L"----- ENGINE EXIT ({}) {}", code, text);
             if (code != 0) {
-                s_render_ctx->engine_error = text;    // waits until `COMMAND_StopDOOM` can show it
+                render_ctx.engine_error = text;    // waits until `COMMAND_StopDOOM` can show it
             }
         });
     }
 
-    static void OnLog(void* /*user*/, int level, const mj_u8char_t* line) noexcept
+    static void OnLog(void* /*userctx*/, int level, const mj_u8char_t* line) noexcept
     {
         kExceptionGuard.invoke("engine log", [&] {
             const std::wstring text = utils::string::utf8_to_wide(line);
@@ -695,142 +683,132 @@ public:
 private:
     // Draws the frame in a text mode and returns when its own work ended and its Scintilla calls began.
     // Everything a mode computes from the frame runs before that point. (the stats keep the two apart)
-    static Clock::time_point _drawText(const mj_frame_t& frame)
+    static Clock::time_point _drawText(RenderContext& render_ctx, const mj_frame_t& frame)
     {
-        auto& ctx = *s_render_ctx;
-        const RenderMode mode = ctx.applied_mode;
+        const RenderMode mode = render_ctx.applied_mode;
 
-        ascii_raster::ToGray(ascii_raster::FrameRgbPixels(frame), frame.width, frame.height, ctx.gray_frame);
+        ascii_raster::ToGray(ascii_raster::FrameRgbPixels(frame), frame.width, frame.height, render_ctx.gray_frame);
         ascii_raster::EngineOptions opt;
-        opt.dark_background = ctx.dark_background || IsTrueColorMode(mode);   // true colour draws on black
+        opt.dark_background = render_ctx.dark_background || IsTrueColorMode(mode);   // true colour draws on black
         opt.texture_detail = mode == RenderMode::TrueColor;
-        opt.tone = &ctx.gamma_lut;
+        opt.tone = &render_ctx.gamma_lut;
         opt.texture_mix = kTextureMix;
         const bool needs_looks = mode == RenderMode::Highlight || mode == RenderMode::Backdrop;
-        ascii_raster::FromGBuffer(ctx.gray_frame, ascii_raster::FrameGBuffer(frame), ctx.TextFrameGrid(), opt, needs_looks ? &ctx.cell_looks : nullptr);
+        ascii_raster::FromGBuffer(render_ctx.gray_frame, ascii_raster::FrameGBuffer(frame), render_ctx.TextFrameGrid(), opt, needs_looks ? &render_ctx.cell_looks : nullptr);
         if (mode == RenderMode::Highlight) {
-            _buildHighlightStyles();
+            _buildHighlightStyles(render_ctx);
         }
         else if (IsTrueColorMode(mode)) {
-            _buildTrueColorStyles(frame);
+            _buildTrueColorStyles(render_ctx, frame);
         }
         if (mode == RenderMode::Backdrop) {
-            _buildBackdrop();
+            _buildBackdrop(render_ctx);
         }
         const Clock::time_point converted_tp = Clock::now();
 
         {
-            // https://scintillakr.sourceforge.net/ScintillaDoc.html#SCI_REPLACETARGETMINIMAL
-            // The frame buffer is `char`. (Scintilla text messages take bytes)
-            // NOTE: The target is the whole document, not the frame size, as a stray edit may have changed its length.
-            // (a target past the end makes Scintilla insert the frame without deleting anything)
-            ctx.Sci(SCI_TARGETWHOLEDOCUMENT);
-            ctx.Sci(SCI_REPLACETARGETMINIMAL, ctx.DocumentLength(), reinterpret_cast<sptr_t>(ctx.text_frame_buffer.data()));
-            ctx.stats.sci_calls += 2;
+            // NOTE: Replaces the whole document, not just the frame's length of it. (a stray edit may have changed the length)
+            render_ctx.editor.target_whole_document();
+            render_ctx.editor.replace_target_minimal(render_ctx.DocumentText());
+            render_ctx.stats.sci_calls += 2;
         }
         if (IsStyledMode(mode)) {
-            if (mode == RenderMode::Highlight && ctx.highlight_styles_dark != ctx.dark_background) {
-                ctx.ApplyHighlightStyles();
+            if (mode == RenderMode::Highlight && render_ctx.highlight_styles_dark != render_ctx.dark_background) {
+                render_ctx.ApplyHighlightStyles();
             }
-            // One call styles the whole document; draw cost scales with the number of style runs.
-            ctx.Sci(SCI_STARTSTYLING, 0, 0);
-            ctx.Sci(SCI_SETSTYLINGEX, ctx.DocumentLength(), reinterpret_cast<sptr_t>(ctx.style_bytes.data()));
-            ctx.stats.sci_calls += 2;
+            // One call styles the whole document.
+            render_ctx.editor.start_styling(0);
+            render_ctx.editor.set_styling_ex(std::span(render_ctx.style_bytes).first(render_ctx.DocumentText().size()));
+            render_ctx.stats.sci_calls += 2;
         }
         if (mode == RenderMode::Backdrop) {
-            _fillBackdrop();
+            _fillBackdrop(render_ctx);
         }
         return converted_tp;
     }
 
     // Style of every document byte from the look of its cell.
-    static void _buildHighlightStyles()
+    static void _buildHighlightStyles(RenderContext& render_ctx)
     {
-        auto& ctx = *s_render_ctx;
-        ctx.style_bytes.assign(ctx.text_frame_buffer.size(), 0);   // '\n' keeps style 0
-        const ascii_raster::TextGrid styles = ctx.GridWithDocumentLayout(ctx.style_bytes);
-        for (int y = 0; y < ctx.rows; ++y) {
+        render_ctx.style_bytes.assign(render_ctx.text_frame_buffer.size(), 0);   // '\n' keeps style 0
+        const ascii_raster::TextGrid styles = render_ctx.GridWithDocumentLayout(render_ctx.style_bytes);
+        for (int y = 0; y < render_ctx.rows; ++y) {
             const std::span<char> row = styles.RowCells(y);
-            std::ranges::transform(ascii_raster::SliceRow(ctx.cell_looks, ctx.cols, y), row.begin(),
+            std::ranges::transform(ascii_raster::SliceRow(render_ctx.cell_looks, render_ctx.cols, y), row.begin(),
                 [](const ascii_raster::Look look) { return static_cast<char>(kLookStyleBase + static_cast<int>(look)); });
-            ctx.stats.runs += CountEqualValueRuns(row);
+            render_ctx.stats.runs += CountEqualValueRuns(row);
         }
     }
 
     // Style of every document byte from the picture colour of its cell.
-    static void _buildTrueColorStyles(const mj_frame_t& frame)
+    static void _buildTrueColorStyles(RenderContext& render_ctx, const mj_frame_t& frame)
     {
-        auto& ctx = *s_render_ctx;
-        ctx.cell_pixels.resize(static_cast<size_t>(ctx.cols) * static_cast<size_t>(ctx.rows));
-        ascii_raster::ResizeArea(ascii_raster::FrameRgbPixels(frame), frame.width, frame.height, ctx.cols, ctx.rows, ctx.cell_pixels);
-        ascii_raster::TrueColorRuns(ctx.TextFrameGrid(), ctx.cell_pixels, ctx.cube_bytes);
+        render_ctx.cell_pixels.resize(static_cast<size_t>(render_ctx.cols) * static_cast<size_t>(render_ctx.rows));
+        ascii_raster::ResizeArea(ascii_raster::FrameRgbPixels(frame), frame.width, frame.height, render_ctx.cols, render_ctx.rows, render_ctx.cell_pixels);
+        ascii_raster::TrueColorRuns(render_ctx.TextFrameGrid(), render_ctx.cell_pixels, render_ctx.cube_bytes);
 
-        ctx.style_bytes.resize(ctx.cube_bytes.size());
-        std::ranges::transform(ctx.cube_bytes, ctx.style_bytes.begin(), [](const uint8_t cube) { return static_cast<char>(kTrueStyleBase + cube); });
-        ctx.stats.runs += CountEqualValueRuns(ctx.cube_bytes);
+        render_ctx.style_bytes.resize(render_ctx.cube_bytes.size());
+        std::ranges::transform(render_ctx.cube_bytes, render_ctx.style_bytes.begin(), [](const uint8_t cube) { return static_cast<char>(kTrueStyleBase + cube); });
+        render_ctx.stats.runs += CountEqualValueRuns(render_ctx.cube_bytes);
     }
 
     // Indicator value of the dark picture colour behind the level per cell, 0 for cells left black.
     // Needs `cell_pixels` from `_buildTrueColorStyles`.
-    static void _buildBackdrop()
+    static void _buildBackdrop(RenderContext& render_ctx)
     {
-        auto& ctx = *s_render_ctx;
-        ctx.cell_values.resize(ctx.cell_looks.size());
-        for (size_t i = 0; i < ctx.cell_values.size(); ++i) {
-            const auto bgr = ascii_raster::BackdropColor(ctx.cell_looks[i], ctx.cell_pixels[i]);
-            ctx.cell_values[i] = bgr ? (SC_INDICVALUEBIT | *bgr) : 0;
+        render_ctx.cell_values.resize(render_ctx.cell_looks.size());
+        for (size_t i = 0; i < render_ctx.cell_values.size(); ++i) {
+            const auto bgr = ascii_raster::BackdropColor(render_ctx.cell_looks[i], render_ctx.cell_pixels[i]);
+            render_ctx.cell_values[i] = bgr ? (SC_INDICVALUEBIT | *bgr) : 0;
         }
     }
 
     // Fills document bytes [begin, end) with the block indicator in `value`, setting the value only when it changes.
-    static void _fillBlockIndicatorRange(const size_t begin, const size_t end, const uint32_t value, uint32_t& current_value)
+    static void _fillBlockIndicatorRange(RenderContext& render_ctx, const size_t begin, const size_t end, const uint32_t value, uint32_t& current_value)
     {
-        auto& ctx = *s_render_ctx;
         if (value != current_value) {
-            ctx.Sci(SCI_SETINDICATORVALUE, value);
+            render_ctx.editor.set_indicator_value(static_cast<int>(value));
             current_value = value;
-            ctx.stats.sci_calls++;
+            render_ctx.stats.sci_calls++;
         }
-        ctx.Sci(SCI_INDICATORFILLRANGE, begin, static_cast<sptr_t>(end - begin));
-        ctx.stats.sci_calls++;
+        render_ctx.editor.indicator_fill_range(static_cast<sci::position>(begin), static_cast<sci::position>(end - begin));
+        render_ctx.stats.sci_calls++;
     }
 
     // Boxes `cell_values` under the text, one indicator fill per run of equal colour in a row.
-    // NOTE: Fills every box again each frame. (a text replacement doesn't keep boxes per cell in the replaced range)
-    static void _fillBackdrop()
+    // NOTE: Fills every box again each frame. (the frame's text replacement drops them)
+    static void _fillBackdrop(RenderContext& render_ctx)
     {
-        auto& ctx = *s_render_ctx;
-        ctx.Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
-        ctx.Sci(SCI_INDICATORCLEARRANGE, 0, ctx.Sci(SCI_GETLENGTH));
+        render_ctx.editor.set_indicator_current(render_ctx.block_indicator_id);
+        render_ctx.editor.indicator_clear_range(0, render_ctx.editor.get_length());
         uint32_t current_value = 0;
-        for (int y = 0; y < ctx.rows; ++y) {
-            const auto values = ascii_raster::SliceRow(ctx.cell_values, ctx.cols, y);
-            const size_t row_pos = static_cast<size_t>(y) * static_cast<size_t>(ctx.stride);
-            ForEachEqualValueRun(values, [&](const size_t begin, const size_t end) {
+        for (int y = 0; y < render_ctx.rows; ++y) {
+            const auto values = ascii_raster::SliceRow(render_ctx.cell_values, render_ctx.cols, y);
+            const size_t row_pos = static_cast<size_t>(y) * static_cast<size_t>(render_ctx.stride);
+            utils::for_each_run(values, [&](const size_t begin, const size_t end) {
                 if (values[begin] == 0) { return; }
-                _fillBlockIndicatorRange(row_pos + begin, row_pos + end, values[begin], current_value);
-                ctx.stats.runs++;
+                _fillBlockIndicatorRange(render_ctx, row_pos + begin, row_pos + end, values[begin], current_value);
+                render_ctx.stats.runs++;
             });
         }
     }
 
     // Paints one colour per cell for the surface debug view.
-    static Clock::time_point _drawColorCells(const mj_frame_t& frame)
+    static Clock::time_point _drawColorCells(RenderContext& render_ctx, const mj_frame_t& frame)
     {
-        auto& ctx = *s_render_ctx;
-        const size_t cell_count = static_cast<size_t>(ctx.cols) * ctx.rows;
+        const size_t cell_count = static_cast<size_t>(render_ctx.cols) * render_ctx.rows;
 
         // Average picture colour of every cell.
-        ctx.cell_pixels.resize(cell_count);
-        ascii_raster::ResizeArea(ascii_raster::FrameRgbPixels(frame), frame.width, frame.height, ctx.cols, ctx.rows, ctx.cell_pixels);
+        render_ctx.cell_pixels.resize(cell_count);
+        ascii_raster::ResizeArea(ascii_raster::FrameRgbPixels(frame), frame.width, frame.height, render_ctx.cols, render_ctx.rows, render_ctx.cell_pixels);
 
-        ctx.cell_values.resize(cell_count);
+        render_ctx.cell_values.resize(cell_count);
         const ascii_raster::GBufferView gb = ascii_raster::FrameGBuffer(frame);
-        const ascii_raster::TextGrid grid = ctx.TextFrameGrid();
-        for (int y = 0; y < ctx.rows; ++y) {
-            const auto values = ascii_raster::SliceRow(ctx.cell_values, ctx.cols, y);
-            const auto pixels = ascii_raster::SliceRow(ctx.cell_pixels, ctx.cols, y);
-            for (int x = 0; x < ctx.cols; ++x) {
+        const ascii_raster::TextGrid grid = render_ctx.TextFrameGrid();
+        for (int y = 0; y < render_ctx.rows; ++y) {
+            const auto values = ascii_raster::SliceRow(render_ctx.cell_values, render_ctx.cols, y);
+            const auto pixels = ascii_raster::SliceRow(render_ctx.cell_pixels, render_ctx.cols, y);
+            for (int x = 0; x < render_ctx.cols; ++x) {
                 const size_t i = static_cast<size_t>(x);
                 const auto color = ascii_raster::DebugCellColor(gb, ascii_raster::CellPixelRect(gb, grid, x, y));
                 values[i] = color ? (SC_INDICVALUEBIT | *color) : QuantizeToIndicatorValue(pixels[i]);  // 2D parts show their picture colour
@@ -838,21 +816,21 @@ private:
         }
         const Clock::time_point converted_tp = Clock::now();
 
-        ctx.Sci(SCI_SETINDICATORCURRENT, static_cast<uptr_t>(s_block_indicator));
+        render_ctx.editor.set_indicator_current(render_ctx.block_indicator_id);
 
         // Merge equal colours into runs and only fill the runs that differ from the previous frame.
         uint32_t current_value = 0;
-        for (int y = 0; y < ctx.rows; ++y) {
-            const auto values = ascii_raster::SliceRow(ctx.cell_values, ctx.cols, y);
-            const auto prev = ascii_raster::SliceRow(ctx.prev_cell_values, ctx.cols, y);
-            const size_t row_pos = static_cast<size_t>(y) * static_cast<size_t>(ctx.stride);
-            ForEachEqualValueRun(values, [&](const size_t begin, const size_t end) {
-                ctx.stats.runs++;
+        for (int y = 0; y < render_ctx.rows; ++y) {
+            const auto values = ascii_raster::SliceRow(render_ctx.cell_values, render_ctx.cols, y);
+            const auto prev = ascii_raster::SliceRow(render_ctx.prev_cell_values, render_ctx.cols, y);
+            const size_t row_pos = static_cast<size_t>(y) * static_cast<size_t>(render_ctx.stride);
+            utils::for_each_run(values, [&](const size_t begin, const size_t end) {
+                render_ctx.stats.runs++;
                 const uint32_t value = values[begin];
                 const auto prev_run = prev.subspan(begin, end - begin);
                 if (std::ranges::all_of(prev_run, [value](const uint32_t v) { return v == value; })) { return; }
                 std::ranges::fill(prev_run, value);
-                _fillBlockIndicatorRange(row_pos + begin, row_pos + end, value, current_value);
+                _fillBlockIndicatorRange(render_ctx, row_pos + begin, row_pos + end, value, current_value);
             });
         }
 
@@ -860,19 +838,19 @@ private:
     }
 
     static void _accumulateStats(
+        RenderContext& render_ctx,
         const Clock::time_point begin_tp,
         const Clock::time_point setup_tp,
         const Clock::time_point converted_tp,
         const Clock::time_point sci_tp,
         const Clock::time_point end_tp)
     {
-        auto& ctx = *s_render_ctx;
-        auto& st = ctx.stats;
-        if (ctx.last_frame_tp) {
-            st.interval_dur += begin_tp - *ctx.last_frame_tp;
+        auto& st = render_ctx.stats;
+        if (render_ctx.last_frame_tp) {
+            st.interval_dur += begin_tp - *render_ctx.last_frame_tp;
             st.intervals++;
         }
-        ctx.last_frame_tp = begin_tp;
+        render_ctx.last_frame_tp = begin_tp;
         st.convert_dur += converted_tp - setup_tp;
         st.sci_dur += (setup_tp - begin_tp) + (sci_tp - converted_tp);    // grid fitting and mode switches at the frame start are Scintilla work
         st.paint_dur += end_tp - sci_tp;
@@ -881,11 +859,11 @@ private:
 
         const double n = static_cast<double>(st.frames);
         const double fps = (st.intervals > 0) ? st.intervals / std::chrono::duration<double>(st.interval_dur).count() : 0.0;
-        ctx.render_stats = std::format(L"{}x{} {:.0f} fps (conv {:.1f} sci {:.1f} draw {:.1f} ms)"
-            , ctx.cols, ctx.rows, fps, st.convert_dur.count() / n, st.sci_dur.count() / n, st.paint_dur.count() / n);
+        render_ctx.render_stats = std::format(L"{}x{} {:.0f} fps (conv {:.1f} sci {:.1f} draw {:.1f} ms)"
+            , render_ctx.cols, render_ctx.rows, fps, st.convert_dur.count() / n, st.sci_dur.count() / n, st.paint_dur.count() / n);
         LOG_DEBUG("[{}] {}x{} | {:.1f} fps | convert {:.2f} ms | scintilla {:.2f} ms (calls {}, runs {}) | paint {:.2f} ms"
-            , RenderModeName(ctx.applied_mode)
-            , ctx.cols, ctx.rows
+            , RenderModeName(render_ctx.applied_mode)
+            , render_ctx.cols, render_ctx.rows
             , fps
             , st.convert_dur.count() / n
             , st.sci_dur.count() / n
@@ -893,7 +871,7 @@ private:
             , st.runs / st.frames
             , st.paint_dur.count() / n
         );
-        ctx.ShowStatus();
+        render_ctx.ShowStatus();
         st = {};
     }
 
@@ -992,7 +970,7 @@ static bool IsEditingKey(const DWORD vk)
 // DOOM takes keys only while its view has the focus. (dialogs and panels keep theirs)
 static bool DoomTakesKeys()
 {
-    if (!s_render_ctx || !s_render_ctx->flag_update_frame || ::GetFocus() != s_render_ctx->active_scintilla_hwnd) { return false; }
+    if (!s_render_ctx || s_render_ctx->paused || ::GetFocus() != s_render_ctx->editor.get_hwnd()) { return false; }
     // NOTE: Menus and window moves count as elsewhere. (they read keys while the focus stays on the view)
     GUITHREADINFO gui{};
     gui.cbSize = sizeof(gui);
@@ -1074,7 +1052,7 @@ try
 
         if (bHandled)
         {
-            LOG_DEBUG("{}() : HANDLE {} (vkCode 0x{:X}, extKey {:d}, rptCnt {})"
+            LOG_TRACE("{}() : HANDLE {} (vkCode 0x{:X}, extKey {:d}, rptCnt {})"
                 , __func__
                 , (isKeyReleased) ? "KEYUP" : "KEYDOWN"
                 , vkCode
@@ -1114,7 +1092,7 @@ void PluginImpl::pluginInit()
     // After the menu, which stays even without the hook. (DOOM then gets no keys)
     s_key_hook.reset(::SetWindowsHookExW(WH_KEYBOARD, _KeyHookProc, _hInstDLL, ::GetCurrentThreadId()));
     if (!s_key_hook) {
-        LOG_DEBUG("SetWindowsHookEx failed.");
+        LOG_WARN("SetWindowsHookExW failed (last err = {})", ::GetLastError());
     }
 }
 
@@ -1157,34 +1135,33 @@ void PluginImpl::processNppNotification(const SCNotification& notify)
 
         if (s_render_ctx)
         {
-            const bool 
-                bOldState = s_render_ctx->flag_update_frame,
-                bNewState = (curr_scintilla_buffer_id == s_render_ctx->active_scintilla_buffer_id);
+            const bool was_paused = s_render_ctx->paused;
+            const bool now_paused = (curr_scintilla_buffer_id != s_render_ctx->active_scintilla_buffer_id);
 
-            if (bOldState != bNewState) {
-                LOG_DEBUG("----- {} DOOM!!", (bNewState) ? "RESUME" : "PAUSE");
-                s_render_ctx->flag_update_frame = bNewState;
+            if (was_paused != now_paused)
+            {
+                LOG_DEBUG("----- {} DOOM!!", now_paused ? "PAUSE" : "RESUME");
+                s_render_ctx->paused = now_paused;
+
                 if (s_render_ctx->applied_mode == RenderMode::SurfaceDebug) {
-                    if (bNewState) {
+                    if (now_paused) {
+                        s_render_ctx->RestoreViewSettings();
+                    } else {
                         s_render_ctx->ApplyBlockViewSettings();
                     }
-                    else {
-                        s_render_ctx->RestoreViewSettings();
-                    }
-                }
-                else if (bNewState) {
+                } else if (!now_paused) {
                     s_render_ctx->ApplyModeSetup();
                 }
-                if (bNewState) {
+
+                if (now_paused) {
+                    s_render_ctx->ReleaseHeldKeys();
+                    s_render_ctx->RestoreDoomViewSettings();
+                } else {
                     s_render_ctx->ApplyDoomViewSettings();
                     s_render_ctx->stats = {};
                     s_render_ctx->render_stats.clear();     // numbers from before the pause
                     s_render_ctx->last_frame_tp.reset();    // so the pause doesn't count as a frame interval
                     s_render_ctx->ShowStatus();             // Notepad++ rewrote the field on the buffer switch
-                }
-                else {
-                    s_render_ctx->ReleaseHeldKeys();
-                    s_render_ctx->RestoreDoomViewSettings();
                 }
             }
         }
@@ -1217,7 +1194,7 @@ void PluginImpl::processNppNotification(const SCNotification& notify)
     case NPPN_DARKMODECHANGED:
     {
         // A paused DOOM sets the view up again on resume anyway.
-        if (s_render_ctx && s_render_ctx->flag_update_frame) {
+        if (s_render_ctx && !s_render_ctx->paused) {
             s_render_ctx->ReapplyAfterRestyle();
             s_render_ctx->ShowStatus();     // a language change writes the language name over it
         }
@@ -1225,24 +1202,21 @@ void PluginImpl::processNppNotification(const SCNotification& notify)
     }
     case SCN_CHARADDED:
     {
-        LOG_DEBUG("SCN_CHARADDED: ch 0x{:X}", notify.ch);
+        LOG_TRACE("SCN_CHARADDED: ch 0x{:X}", notify.ch);
         break;
     }
     case SCN_KEY:
     {
-        LOG_DEBUG("SCN_KEY: ch 0x{:X}", notify.ch);
+        LOG_TRACE("SCN_KEY: ch 0x{:X}", notify.ch);
         break;
     }
     default: break;
     }
 }
 
-// This plugin's folder under Notepad++'s plugin config folder.
 static std::filesystem::path PluginConfigFolder()
 {
-    wchar_t npp_config_dir[MAX_PATH]{};
-    ::SendMessageW(PluginImpl::instance().getNppData()._nppHandle, NPPM_GETPLUGINSCONFIGDIR, MAX_PATH, reinterpret_cast<LPARAM>(npp_config_dir));
-    return std::filesystem::path(npp_config_dir) / "NppDOOM";
+    return npp_utils::get_plugins_config_dir(PluginImpl::instance().getNppData()._nppHandle) / "NppDOOM";
 }
 
 void PluginImpl::COMMAND_OpenIWADFolder()
@@ -1253,7 +1227,7 @@ void PluginImpl::COMMAND_OpenIWADFolder()
     std::filesystem::create_directories(folder, ec);
     // NOTE: `ShellExecuteW` returns a value above 32 on success, not a module handle.
     if (ec || reinterpret_cast<INT_PTR>(::ShellExecuteW(npp, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-        LOG_DEBUG(L"couldn't open {}", folder.native());
+        LOG_WARN(L"couldn't open {}", folder.native());
         ::MessageBoxW(npp, (L"NppDOOM couldn't open " + folder.wstring()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
     }
 }
@@ -1262,7 +1236,7 @@ void PluginImpl::COMMAND_StartDOOM()
 {
     if (s_render_ctx) { return; }
 
-    LOG_DEBUG("----- START DOOM!!");
+    LOG_INFO("----- START DOOM!!");
 
     const auto& nppData = PluginImpl::instance().getNppData();
 
@@ -1278,41 +1252,30 @@ void PluginImpl::COMMAND_StartDOOM()
         LOG_DEBUG("NPPM_SETUNTITLEDNAME failed, tab keeps its default name");
     }
 
-    // `NPPM_GETCURRENTSCINTILLA` gives 0 for the main view, 1 for the second, -1 on error.
-    // https://npp-user-manual.org/docs/plugin-communication/#2028-nppm-getcurrentscintilla
-    int currScintillaView{ -1 };
-    ::SendMessageW(nppData._nppHandle, NPPM_GETCURRENTSCINTILLA, 0, (LPARAM)&currScintillaView);
-    if (currScintillaView == -1) { return; }
-    const HWND currScintillaHwnd = (currScintillaView == 0) ? nppData._scintillaMainHandle : nppData._scintillaSecondHandle;
+    const std::optional<HWND> currScintilla = npp_utils::get_current_scintilla_hwnd(nppData);
+    if (!currScintilla) {
+        LOG_WARN("NPPM_GETCURRENTSCINTILLA failed");
+        return;
+    }
+    const HWND currScintillaHwnd = *currScintilla;
 
     s_render_ctx = std::make_unique<RenderContext>();
-    s_render_ctx->active_scintilla_hwnd = currScintillaHwnd;
     s_render_ctx->active_scintilla_buffer_id = currScintillaBufferID;
 
-    // Undo collection stays off, or every frame's text replacement would pile up for good.
-    // (a document property, affecting only the DOOM buffer)
-    ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_SETUNDOCOLLECTION, FALSE, 0);
-    ::SendMessageW(s_render_ctx->active_scintilla_hwnd, SCI_EMPTYUNDOBUFFER, 0, 0);
+    s_render_ctx->editor.attach(currScintillaHwnd);
+    // Undo collection stays off for the DOOM buffer, or every frame's text replacement would pile up for good.
+    s_render_ctx->editor.set_undo_collection(false);
+    s_render_ctx->editor.empty_undo_buffer();
+    s_render_ctx->doom_document = s_render_ctx->editor.get_doc_pointer();
 
-    s_render_ctx->sci_fn = reinterpret_cast<SciFnDirect>(::SendMessageW(currScintillaHwnd, SCI_GETDIRECTFUNCTION, 0, 0));
-    s_render_ctx->sci_ptr = static_cast<sptr_t>(::SendMessageW(currScintillaHwnd, SCI_GETDIRECTPOINTER, 0, 0));
-    s_render_ctx->doom_document = s_render_ctx->Sci(SCI_GETDOCPOINTER);
-
-    // Frames are written with `SCI_REPLACETARGETMINIMAL`, from Scintilla 5.3.2 as shipped since Notepad++ 8.4.8.
-    // NOTE: Checked with a one-space write into the new document. (Scintilla answers 0 to a message it doesn't know)
-    s_render_ctx->Sci(SCI_TARGETWHOLEDOCUMENT);
-    if (s_render_ctx->Sci(SCI_REPLACETARGETMINIMAL, 1, reinterpret_cast<sptr_t>(" ")) != 1) {
-        LOG_DEBUG("SCI_REPLACETARGETMINIMAL unsupported, Notepad++ too old");
+    // Frames are written with `replace_target_minimal`, from Scintilla 5.3.2 as shipped since Notepad++ 8.4.8.
+    // NOTE: Checked with a one-space write into the new document.
+    s_render_ctx->editor.target_whole_document();
+    if (s_render_ctx->editor.replace_target_minimal(" ") != 1) {
+        LOG_WARN("SCI_REPLACETARGETMINIMAL unsupported, Notepad++ too old");
         ::MessageBoxW(nppData._nppHandle, L"NppDOOM needs Notepad++ 8.4.8 or later.", kPluginName.data(), MB_OK | MB_ICONWARNING);
         PluginImpl::COMMAND_StopDOOM();
         return;
-    }
-
-    if (s_block_indicator < 0) {
-        int id_begin = 0;
-        const BOOL allocated = static_cast<BOOL>(::SendMessageW(nppData._nppHandle, NPPM_ALLOCATEINDICATOR, 1, reinterpret_cast<LPARAM>(&id_begin)));
-        s_block_indicator = (allocated && id_begin > 0) ? id_begin : kFallbackIndicator;
-        LOG_DEBUG("block indicator = {} (allocated {})", s_block_indicator, allocated);
     }
 
     s_render_ctx->EnsureGrid(); // fits the grid to the view and writes a blank frame
@@ -1320,7 +1283,7 @@ void PluginImpl::COMMAND_StartDOOM()
 
     LOG_DEBUG("ScintillaBuffID {:X}, ScintillaHwnd {}"
         , s_render_ctx->active_scintilla_buffer_id
-        , static_cast<const void*>(s_render_ctx->active_scintilla_hwnd)
+        , static_cast<const void*>(s_render_ctx->editor.get_hwnd())
     );
 
     {
@@ -1329,7 +1292,7 @@ void PluginImpl::COMMAND_StartDOOM()
         const std::filesystem::path engine_folder = iwad_folders.config / "mjdoom";
         // The engine makes only the last folder of its path. (failing here only loses settings and saves)
         if (std::error_code ec; !std::filesystem::create_directories(engine_folder, ec) && ec) {
-            LOG_DEBUG(L"couldn't make {}", engine_folder.native());
+            LOG_WARN(L"couldn't make {}", engine_folder.native());
         }
         // Caught here for a clearer message than the menu command guard's. (a path that isn't valid UTF-16, or no memory for the built-in IWAD)
         std::u8string config_dir;
@@ -1338,7 +1301,7 @@ void PluginImpl::COMMAND_StartDOOM()
             config_dir = engine_folder.u8string();
         }
         catch (const std::exception& e) {
-            LOG_DEBUG("IWAD or config folder setup failed: {}", e.what());
+            LOG_WARN("IWAD or config folder setup failed: {}", e.what());
             ::MessageBoxW(nppData._nppHandle, L"NppDOOM couldn't prepare its IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
             PluginImpl::COMMAND_StopDOOM();
             return;
@@ -1348,9 +1311,10 @@ void PluginImpl::COMMAND_StartDOOM()
             PluginImpl::COMMAND_StopDOOM();
             return;
         }
-        LOG_DEBUG(L"IWAD = {}", ctx.iwad->Name());
+        LOG_INFO(L"IWAD = {}", ctx.iwad->Name());
 
         mj_host_t host{};
+        host.user = &ctx;
         host.present = &DoomEngine::Present;
         host.on_exit = &DoomEngine::OnExit;
         host.log = &DoomEngine::OnLog;
@@ -1360,24 +1324,21 @@ void PluginImpl::COMMAND_StartDOOM()
         options.enable_gbuffer = 1;
 
         if (!ctx.fnCreate || !ctx.fnCreate(&host, &options)) {
-            LOG_DEBUG("MJ_Create failed");
+            LOG_WARN("MJ_Create failed");
             PluginImpl::COMMAND_StopDOOM();
             return;
         }
     }
 
-    s_render_ctx->flag_update_frame = true;
+    s_render_ctx->paused = false;
     s_render_ctx->ShowStatus();
 
-    ::SetTimer(nppData._nppHandle, 
-        reinterpret_cast<UINT_PTR>(&PluginImpl::instance()), 
-        30,
-        +[](HWND, UINT, UINT_PTR nTimerID, DWORD) noexcept -> void
+    ::SetTimer(nppData._nppHandle,
+        reinterpret_cast<UINT_PTR>(&PluginImpl::instance()),
+        static_cast<UINT>(kFrameInterval.count()),
+        +[](HWND, UINT, UINT_PTR, DWORD) noexcept -> void
         {
-            kExceptionGuard.invoke("frame timer", [&] {
-                auto pThis = reinterpret_cast<PluginImpl*>(nTimerID);
-                static_cast<void>(pThis);
-
+            kExceptionGuard.invoke("frame timer", [] {
                 // A plugin pumping messages inside a frame's notifications would otherwise run the engine again from here.
                 if (!s_render_ctx || s_render_ctx->ticking) { return; }
                 // A stop an exception guard asked for, even while paused.
@@ -1385,7 +1346,7 @@ void PluginImpl::COMMAND_StartDOOM()
                     PluginImpl::COMMAND_StopDOOM();
                     return;
                 }
-                if (!s_render_ctx->flag_update_frame) { return; }
+                if (s_render_ctx->paused) { return; }
                 // Held keys go up as soon as DOOM stops taking keys. (their repeats mustn't reach a menu or another window)
                 if (!DoomTakesKeys()) {
                     s_render_ctx->ReleaseHeldKeys();
@@ -1411,9 +1372,9 @@ void PluginImpl::COMMAND_StopDOOM()
         s_render_ctx->stop_requested = true;
         return;
     }
-    LOG_DEBUG("----- STOP DOOM!!");
+    LOG_INFO("----- STOP DOOM!!");
     auto& pluginInst = PluginImpl::instance();
-    s_render_ctx->flag_update_frame = false;
+    s_render_ctx->paused = true;
     ::KillTimer(pluginInst.getNppData()._nppHandle, reinterpret_cast<UINT_PTR>(&pluginInst));
     // A restore step that fails shows up as the stop's error, and the engine module still goes.
     kExceptionGuard.invoke("stop", [] {
@@ -1433,12 +1394,12 @@ void PluginImpl::COMMAND_StopDOOM()
 
 void PluginImpl::COMMAND_PauseDOOM()
 {
-    s_render_ctx->flag_update_frame = false;
+    s_render_ctx->paused = true;
 }
 
 void PluginImpl::COMMAND_ResumeDOOM()
 {
-    s_render_ctx->flag_update_frame = true;
+    s_render_ctx->paused = false;
 }
 
 void PluginImpl::COMMAND_About()

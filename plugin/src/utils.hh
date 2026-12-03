@@ -1,31 +1,22 @@
 #pragma once
+#include "logger.hh"
+
 #include <Windows.h>
-#include <mutex>
 #include <array>
+#include <bit>
 #include <cassert>
+#include <concepts>
+#include <cstddef>
 #include <exception>
-#include <format>
+#include <filesystem>
 #include <functional>
+#include <iterator>
 #include <memory>
-#include <type_traits>
+#include <ranges>
+#include <stdexcept>
 #include <string>
 #include <string_view>
-#include <source_location>
-#include <filesystem>
-
-#define _CALL_LOGGER(LEVEL, ...) \
-        ::utils::simple_logger::instance().log( \
-            std::source_location::current(), \
-            LEVEL, \
-            __VA_ARGS__ \
-        )
-
-#define LOG_TRACE(...)    _CALL_LOGGER(::utils::simple_logger::level::trace, __VA_ARGS__)
-#define LOG_DEBUG(...)    _CALL_LOGGER(::utils::simple_logger::level::debug, __VA_ARGS__)
-#define LOG_INFO(...)     _CALL_LOGGER(::utils::simple_logger::level::info, __VA_ARGS__)
-#define LOG_WARN(...)     _CALL_LOGGER(::utils::simple_logger::level::warn, __VA_ARGS__)
-#define LOG_ERROR(...)    _CALL_LOGGER(::utils::simple_logger::level::err, __VA_ARGS__)
-#define LOG_CRITICAL(...) _CALL_LOGGER(::utils::simple_logger::level::critical, __VA_ARGS__)
+#include <type_traits>
 
 namespace utils
 {
@@ -64,89 +55,6 @@ namespace utils
 
     } // namespace
 
-    class simple_logger final {
-    public:
-        enum class level {
-            trace,
-            debug,
-            info,
-            warn,
-            err,
-            critical,
-        };
-
-    private:
-        mutable std::mutex _mtx;
-
-    private:
-        simple_logger() = default;
-        ~simple_logger() = default;
-        simple_logger(const simple_logger&) = delete;
-        simple_logger& operator= (const simple_logger&) = delete;
-
-    public:
-        static simple_logger& instance() {
-            static simple_logger inst_{};
-            return inst_;
-        }
-
-        template <typename... _Args>
-        void log(
-            const std::source_location& src_loc,
-            const level lv,
-            const std::format_string<_Args...> fmt,
-            _Args&&... args)
-        {
-            this->write(src_loc, lv, std::format(fmt, std::forward<_Args>(args)...));
-        }
-
-        template <typename... _Args>
-        void log(
-            const std::source_location& src_loc,
-            const level lv,
-            const std::wformat_string<_Args...> fmt,
-            _Args&&... args)
-        {
-            this->write(src_loc, lv, std::format(fmt, std::forward<_Args>(args)...));
-        }
-
-    private:
-        static std::string_view file_name(const std::source_location& src_loc)
-        {
-            const std::string_view path{ src_loc.file_name() };
-            return path.substr(path.find_last_of("/\\") + 1);
-        }
-
-        void write(
-            const std::source_location& src_loc,
-            const level /*lv*/,
-            const std::string_view msg)
-        {
-            const std::string s = std::format("| {}:{} | TID 0x{:X} | {}\n", file_name(src_loc), src_loc.line(), ::GetCurrentThreadId(), msg);
-
-            std::unique_lock lk{ _mtx };
-            ::OutputDebugStringA(s.c_str());
-        }
-
-        void write(
-            const std::source_location& src_loc,
-            const level /*lv*/,
-            const std::wstring_view msg)
-        {
-            const std::string_view file = file_name(src_loc);
-            const std::wstring s = std::format(L"| {}:{} | TID 0x{:X} | {}\n"
-                , std::wstring(file.begin(), file.end()) // Widening each byte is enough. (source file names are ASCII)
-                , src_loc.line()
-                , ::GetCurrentThreadId()
-                , msg
-            );
-
-            std::unique_lock lk{ _mtx };
-            ::OutputDebugStringW(s.c_str());
-        }
-
-    }; // class
-
     // Keeps exceptions from leaving code called through C, and reports each one it stops to `handler`.
     // No exception may unwind through the C caller of a Win32 callback, C API callback or DLL export.
     struct exception_guard final {
@@ -166,6 +74,7 @@ namespace utils
         }
 
         template <class Fn>
+            requires std::invocable<Fn&>
         std::invoke_result_t<Fn&> invoke(const std::string_view where, std::invoke_result_t<Fn&> fallback, Fn&& fn) const noexcept
         {
             try { return std::invoke(fn); }
@@ -173,7 +82,7 @@ namespace utils
         }
 
         template <class Fn>
-            requires std::is_void_v<std::invoke_result_t<Fn&>>
+            requires std::invocable<Fn&> && std::is_void_v<std::invoke_result_t<Fn&>>
         void invoke(const std::string_view where, Fn&& fn) const noexcept
         {
             try { std::invoke(fn); }
@@ -195,7 +104,7 @@ namespace utils
             std::bit_cast<LPCWSTR>(&get_current_module_handle),
             &hmod))
         {
-            LOG_DEBUG("GetModuleHandleExW failed (last err = {})", ::GetLastError());
+            LOG_WARN("GetModuleHandleExW failed (last err = {})", ::GetLastError());
             return nullptr;
         }
 
@@ -213,12 +122,18 @@ namespace utils
         return std::filesystem::path{ buff.data() };
     }
 
-    struct module_deleter final
+    // NOTE: Not `final`, or `std::unique_ptr` can't fold the empty deleter away. (16 bytes instead of 8)
+    template <auto Release>
+    struct release_with
     {
-        void operator()(const HMODULE mod) const noexcept { ::FreeLibrary(mod); }
+        void operator()(const auto handle) const noexcept { Release(handle); }
     };
 
-    using unique_module = std::unique_ptr<std::remove_pointer_t<HMODULE>, module_deleter>;
+    template <class Handle, auto Release>
+    using unique_handle = std::unique_ptr<std::remove_pointer_t<Handle>, release_with<Release>>;
+
+    using unique_module = unique_handle<HMODULE, &::FreeLibrary>;
+    using unique_hook = unique_handle<HHOOK, &::UnhookWindowsHookEx>;
 
     // Null when loading fails.
     static inline unique_module load_library(const std::filesystem::path& path)
@@ -226,12 +141,20 @@ namespace utils
         return unique_module{ ::LoadLibraryW(path.c_str()) };
     }
 
-    struct hook_deleter final
+    // Calls `fn(begin, end)` for each run [begin, end) of adjacent elements that `same` holds for. (equal ones by default)
+    template <std::ranges::random_access_range Range,
+              std::invocable<std::size_t, std::size_t> Fn,
+              std::indirect_equivalence_relation<std::ranges::iterator_t<Range>> Same = std::ranges::equal_to>
+    void for_each_run(Range&& values, Fn&& fn, Same same = {})
     {
-        void operator()(const HHOOK hook) const noexcept { ::UnhookWindowsHookEx(hook); }
-    };
-
-    // An installed Windows hook, removed when its one owner goes.
-    using unique_hook = std::unique_ptr<std::remove_pointer_t<HHOOK>, hook_deleter>;
+        const auto first = std::ranges::begin(values);
+        const auto last = std::ranges::end(values);
+        for (auto run_begin = first; run_begin != last;) {
+            auto run_end = std::ranges::next(run_begin);
+            while (run_end != last && std::invoke(same, *run_begin, *run_end)) { ++run_end; }
+            std::invoke(fn, static_cast<std::size_t>(run_begin - first), static_cast<std::size_t>(run_end - first));
+            run_begin = run_end;
+        }
+    }
 
 } // namespace
