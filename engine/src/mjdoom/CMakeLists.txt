@@ -108,6 +108,7 @@ target_sources(${TARGET_NAME} PRIVATE
 
     "mj_api.c"
     "mj_gbuffer.c"
+    "mj_heap.c"
     "mj_log.c"
     "mj_sound.c"
     "mj_stubs.c"
@@ -118,7 +119,7 @@ target_sources(${TARGET_NAME} PRIVATE
 
 target_compile_features(${TARGET_NAME} PRIVATE c_std_17)
 target_compile_options(${TARGET_NAME} PRIVATE ${COMMON_COMPILE_OPTIONS} ${WARNING_OPTIONS})
-# Force-included `mj_crt.h` sends console output to the host `log` and turns `exit` into an engine stop.
+# Force-included `mj_crt.h`
 target_compile_options(${TARGET_NAME} PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/mj_crt.h")
 target_compile_definitions(${TARGET_NAME} PRIVATE
     MJDOOM
