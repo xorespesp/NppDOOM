@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
     paths-ignore: ['**.md', 'assets/**']
   pull_request:
     paths-ignore: ['**.md', 'assets/**']
