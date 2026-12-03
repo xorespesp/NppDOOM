@@ -22,6 +22,7 @@ namespace nppdoom
     public:
         struct options final
         {
+            HWND npp_hwnd{ nullptr };                   // Notepad++ main window
             HWND view_hwnd{ nullptr };                  // Scintilla view showing the canvas
             uintptr_t canvas_buffer_id{ 0 };            // new empty Notepad++ buffer DOOM draws in
             std::filesystem::path engine_module_path;   // MJDOOM.dll

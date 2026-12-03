@@ -55,6 +55,7 @@ namespace nppdoom
 
     doom_session::doom_session(options opts, iwad_source target_iwad_source)
         : _iwad{ std::move(target_iwad_source) }
+        , _render_ctx{ opts.npp_hwnd }
     {
         //
         // Engine module

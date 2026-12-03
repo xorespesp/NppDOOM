@@ -272,6 +272,7 @@ namespace nppdoom
         try {
             s_session = std::make_unique<doom_session>(
                 doom_session::options{
+                    .npp_hwnd = npp_data._nppHandle,
                     .view_hwnd = *view_hwnd,
                     .canvas_buffer_id = canvas_buffer_id,
                     .engine_module_path = plugin_folder / "MJDOOM.dll",

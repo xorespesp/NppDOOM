@@ -10,7 +10,7 @@ namespace nppdoom
     class render_context final
     {
     public:
-        render_context();
+        explicit render_context(HWND npp_hwnd);
         ~render_context();
         render_context(const render_context&) = delete;
         render_context& operator=(const render_context&) = delete;

@@ -84,10 +84,10 @@ namespace nppdoom
         constexpr float kTextureMix{ 0.3f };        // share of texture brightness in wall and flat tones
 
         // Notepad++ can't take an indicator back, so allocate it only once.
-        int allocate_block_indicator_id()
+        int allocate_block_indicator_id(const HWND npp_hwnd)
         {
-            static const int id = [] {
-                const std::optional<int> allocated = npp_utils::allocate_indicator_ids(plugin::instance().get_npp_data()._nppHandle, 1);
+            static const int id = [npp_hwnd] {
+                const std::optional<int> allocated = npp_utils::allocate_indicator_ids(npp_hwnd, 1);
                 NPPDOOM_LOG_DEBUG("block indicator = {} (allocated {})", allocated.value_or(kFallbackIndicator), allocated.has_value());
                 return allocated.value_or(kFallbackIndicator);
             }();
@@ -227,7 +227,7 @@ namespace nppdoom
     class render_context::impl final
     {
     public:
-        impl() = default;
+        explicit impl(const HWND npp_hwnd) : _npp_hwnd{ npp_hwnd } {}
         ~impl();
         impl(const impl&) = delete;
         impl& operator=(const impl&) = delete;
@@ -290,33 +290,36 @@ namespace nppdoom
         );
 
     private:
-        // Text grid, fitted to the view at the current zoom.
-        int _cols{ 0 }, _rows{ 0 }, _stride{ 0 };          // `_stride` = `_cols` + '\n'
-        std::vector<char> _text_frame_buffer;              // `_rows` * `_stride`
-        std::vector<uint32_t> _prev_cell_values;           // `_rows` * `_cols`, 0 = not filled yet
-        grid_key _grid_key;
-        bool _dark_background{ false };
-        rasterizer::tone_lut _gamma_lut{ rasterizer::make_gamma_lut(kGamma) };
-        rasterizer::gray_image _gray_frame;               // luma of the current frame
-        rasterizer::gray_image _cell_brightness;          // its mean per cell
-        rasterizer::area_resizer _resizer;
-        std::vector<uint32_t> _cell_pixels;                // average BGRA per cell
-        std::vector<uint32_t> _cell_values;                // indicator value per cell
-        bool _highlight_styles_dark{ false };              // `_dark_background` the highlight styles were made for
-        std::vector<char> _style_bytes;                    // style of every document byte
-        std::vector<rasterizer::cell_info> _cells;         // what the G-buffer holds under each cell
-        std::vector<uint8_t> _cube_bytes;                  // cube colour index of every document byte
-
+        const HWND _npp_hwnd;                              // Notepad++ main window
         npp_utils::sci_control _editor;                    // the view DOOM runs in
         uintptr_t _canvas_buffer_id{ 0 };
         void* _canvas_document{ nullptr };                 // Scintilla document pointer
         editor_decorations _decorations;
         sci_page_layout_cache _page_layout_cache;
-        const int _block_indicator_id{ allocate_block_indicator_id() };
+        const int _block_indicator_id{ allocate_block_indicator_id(_npp_hwnd) };
 
         render_mode _applied_mode{ render_mode::mono };    // plain text until the first frame
         render_mode _chosen_mode{ kDefaultRenderMode };    // set up by the next frame, inside its redraw lock
         bool _surface_debug{ false };                      // shown instead of `_chosen_mode`
+        bool _dark_background{ false };
+        bool _highlight_styles_dark{ false };              // `_dark_background` the highlight styles were made for
+
+        // Text grid, fitted to the view at the current zoom.
+        grid_key _grid_key;
+        int _cols{ 0 }, _rows{ 0 }, _stride{ 0 };          // `_stride` = `_cols` + '\n'
+        std::vector<char> _text_frame_buffer;              // `_rows` * `_stride`
+
+        // Frame conversion, reusing its buffers across frames.
+        rasterizer::tone_lut _gamma_lut{ rasterizer::make_gamma_lut(kGamma) };
+        rasterizer::gray_image _gray_frame;                // luma of the current frame
+        rasterizer::gray_image _cell_brightness;           // its mean per cell
+        rasterizer::area_resizer _resizer;
+        std::vector<rasterizer::cell_info> _cells;         // what the G-buffer holds under each cell
+        std::vector<uint32_t> _cell_pixels;                // average BGRA per cell
+        std::vector<uint32_t> _cell_values;                // indicator value per cell
+        std::vector<uint32_t> _prev_cell_values;           // `_rows` * `_cols`, 0 = not filled yet
+        std::vector<char> _style_bytes;                    // style of every document byte
+        std::vector<uint8_t> _cube_bytes;                  // cube colour index of every document byte
 
         frame_stats _stats;
         std::optional<steady_clock::time_point> _last_frame_tp;    // start of the previous frame
@@ -569,17 +572,16 @@ namespace nppdoom
         const std::wstring text = _stats_text.empty()
             ? std::wstring(plugin::kPluginName)
             : std::format(L"{}: {}", plugin::kPluginName, _stats_text);
-        ::SendMessageW(plugin::instance().get_npp_data()._nppHandle, 
+        ::SendMessageW(_npp_hwnd,
             NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(text.c_str()));
     }
 
     // Puts the status bar back to the language name if the canvas is still shown.
     void render_context::impl::_restore_status_bar() const
     {
-        const HWND npp = plugin::instance().get_npp_data()._nppHandle;
-        if (static_cast<uintptr_t>(::SendMessageW(npp, NPPM_GETCURRENTBUFFERID, 0, 0)) != _canvas_buffer_id) { return; }
-        const std::wstring desc = npp_utils::get_current_language_description(npp);
-        ::SendMessageW(npp, 
+        if (static_cast<uintptr_t>(::SendMessageW(_npp_hwnd, NPPM_GETCURRENTBUFFERID, 0, 0)) != _canvas_buffer_id) { return; }
+        const std::wstring desc = npp_utils::get_current_language_description(_npp_hwnd);
+        ::SendMessageW(_npp_hwnd,
             NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(desc.c_str()));
     }
 
@@ -919,7 +921,7 @@ namespace nppdoom
     // render_context
     //
 
-    render_context::render_context() : _impl{ std::make_unique<impl>() } {}
+    render_context::render_context(const HWND npp_hwnd) : _impl{ std::make_unique<impl>(npp_hwnd) } {}
     render_context::~render_context() = default;
 
     bool render_context::attach(const HWND view_hwnd, const uintptr_t canvas_buffer_id) { return _impl->attach(view_hwnd, canvas_buffer_id); }
