@@ -35,20 +35,18 @@ namespace nppdoom
             surface_debug,  // colour blocks of what each cell shows, no glyphs
         };
 
-        // Text grid aspect ratio. (DOOM's 320x200 frame is meant for a 4:3 screen)
+        // DOOM's 320x200 frame is meant for a 4:3 screen.
         constexpr double kTargetAspect{ 4.0 / 3.0 };
         constexpr int kMinGridCols{ 16 }, kMinGridRows{ 8 };
-        constexpr int kMaxGridCols{ MJ_FRAME_WIDTH }, kMaxGridRows{ MJ_FRAME_HEIGHT }; // NOTE: more cells than frame pixels add cost, not detail
+        constexpr int kMaxGridCols{ MJ_FRAME_WIDTH }, kMaxGridRows{ MJ_FRAME_HEIGHT }; // more cells than frame pixels add cost, not detail
 
         constexpr render_mode kDefaultRenderMode{ render_mode::backdrop };
 
-        // Styled modes colour their text through Scintilla styles.
         constexpr bool is_styled_mode(const render_mode mode)
         {
             return mode == render_mode::highlight || mode == render_mode::true_color || mode == render_mode::backdrop;
         }
 
-        // True colour modes ink each glyph with the picture colour, on black.
         constexpr bool is_true_color_mode(const render_mode mode) { return mode == render_mode::true_color || mode == render_mode::backdrop; }
 
         const char* render_mode_name(const render_mode mode)
@@ -63,14 +61,14 @@ namespace nppdoom
             }
         }
 
-        // Highlight mode styles, one per `rasterizer::cell_look`. (plain text documents only use style 0)
+        // One style per look, after style 0 for plain text.
         constexpr int kLookStyleBase{ 1 };
 
-        // True colour styles, one per `rasterizer::cube_color` index, after Scintilla's predefined styles.
+        // One style per cube colour, after Scintilla's predefined styles.
         constexpr int kTrueStyleBase{ STYLE_LASTPREDEFINED + 1 };
         static_assert(kTrueStyleBase + rasterizer::kCubeLevels * rasterizer::kCubeLevels * rasterizer::kCubeLevels - 1 <= STYLE_MAX);
 
-        // `rasterizer::kLookColors` are made for dark themes; light ones get a darker version.
+        // The look colours are made for dark themes, so darken them on light ones.
         COLORREF adapt_to_background(const COLORREF color, const bool dark_background)
         {
             if (dark_background) { return color; }
@@ -85,11 +83,11 @@ namespace nppdoom
         constexpr double kGamma{ 0.6 };             // global contrast curve, lifts DOOM's dark scenes
         constexpr float kTextureMix{ 0.3f };        // share of texture brightness in wall and flat tones
 
-        // Indicator id for the colour boxes, allocated from Notepad++ only once. (an allocation can't be given back)
+        // Notepad++ can't take an indicator back, so allocate it only once.
         int allocate_block_indicator_id()
         {
             static const int id = [] {
-                const std::optional<int> allocated = npp_utils::allocate_indicator_ids(plugin::instance().getNppData()._nppHandle, 1);
+                const std::optional<int> allocated = npp_utils::allocate_indicator_ids(plugin::instance().get_npp_data()._nppHandle, 1);
                 NPPDOOM_LOG_DEBUG("block indicator = {} (allocated {})", allocated.value_or(kFallbackIndicator), allocated.has_value());
                 return allocated.value_or(kFallbackIndicator);
             }();
@@ -115,11 +113,11 @@ namespace nppdoom
             return runs;
         }
 
-        // What the text grid is fitted to. (a change in any of these fits it again)
+        // A change in any of these fits the grid again.
         struct grid_key final
         {
             int zoom{ 0 };
-            int text_w{ 0 }, text_h{ 0 };        // width of 10 cells and the line height (font changes count too)
+            int text_w{ 0 }, text_h{ 0 };        // width of 10 cells and the line height
             int padding{ 0 };                    // text area padding left and right
             LONG client_w{ -1 }, client_h{ -1 };
             bool operator==(const grid_key&) const = default;
@@ -132,14 +130,13 @@ namespace nppdoom
             long long sci_calls{ 0 }, runs{ 0 };
         };
 
-        // Editor decorations that would draw over the frame, hidden while DOOM is on screen.
-        // (view settings, shared with other documents)
-        // These are indentation guides, whitespace and line end marks, the long line edge and the current line highlight.
+        // Editor decorations that would draw over the frame, hidden while DOOM is shown.
+        // They are view settings, so other documents in the view share them.
         class editor_decorations final
         {
         public:
-            // Hides each one that shows, keeping its value for the restore.
-            // NOTE: One already hidden keeps the value saved before. (a dark mode change sends two restyle notifications)
+            // Hides what is showing and saves it for the restore.
+            // NOTE: One that is already hidden keeps its saved value, since a dark mode change restyles twice.
             void hide(const npp_utils::sci_control& view)
             {
                 if (const sci::white_space ws = view.get_view_ws(); ws != sci::white_space::invisible) {
@@ -158,8 +155,8 @@ namespace nppdoom
                     _indentation_guides = guides;
                     view.set_indentation_guides(sci::indent_view::none);
                 }
-                // The current line highlight wins over style backgrounds. (a band over the black of the true colour modes)
-                // NOTE: It shows exactly when its element colour is set. (restoring it needs the colour itself)
+                // The current line highlight draws over style backgrounds, even the true colour black.
+                // NOTE: It is on exactly when its element colour is set, so save the colour itself.
                 if (view.get_element_is_set(sci::element::caret_line_back)) {
                     _caret_line_back = view.get_element_colour(sci::element::caret_line_back);
                     _caret_line_set = true;
@@ -167,7 +164,7 @@ namespace nppdoom
                 }
             }
 
-            // Puts back each one still hidden, leaving what Notepad++ has set again. (it sets the next document up before `NPPN_BUFFERACTIVATED` reaches plugins)
+            // Restores only what is still hidden. Notepad++ may have already set up the next document.
             void restore(const npp_utils::sci_control& view)
             {
                 if (view.get_indentation_guides() == sci::indent_view::none) {
@@ -183,7 +180,7 @@ namespace nppdoom
             }
 
         private:
-            // Saved values, hidden by default. (a decoration off from the start comes back off)
+            // Saved values. They default to hidden, so one that was off stays off.
             sci::indent_view _indentation_guides{};
             sci::white_space _view_ws{};
             sci::edge_visual_style _edge_mode{};
@@ -192,10 +189,8 @@ namespace nppdoom
             bool _caret_line_set{ false };
         };
 
-        // Scintilla's page layout cache, which keeps the layout of every visible line between paints.
-        // (for the surface debug view only, as its text never changes)
-        // NOTE: Hiding the text style instead, to skip drawing the spaces, 
-        //       makes the text zero width and the indicator boxes vanish with it.
+        // Keeps the layout of every visible line between paints, for the surface debug view whose text never changes.
+        // NOTE: Hiding the text style instead would give it zero width, and the indicator boxes would vanish with it.
         class sci_page_layout_cache final
         {
         public:
@@ -295,7 +290,7 @@ namespace nppdoom
         );
 
     private:
-        // Text grid fitted to the visible area of the view at the current zoom.
+        // Text grid, fitted to the view at the current zoom.
         int _cols{ 0 }, _rows{ 0 }, _stride{ 0 };          // `_stride` = `_cols` + '\n'
         std::vector<char> _text_frame_buffer;              // `_rows` * `_stride`
         std::vector<uint32_t> _prev_cell_values;           // `_rows` * `_cols`, 0 = not filled yet
@@ -305,12 +300,12 @@ namespace nppdoom
         rasterizer::gray_image _gray_frame;               // luma of the current frame
         rasterizer::gray_image _cell_brightness;          // its mean per cell
         rasterizer::area_resizer _resizer;
-        std::vector<uint32_t> _cell_pixels;                // average BGRA per cell, for the surface debug view and the true colour modes
-        std::vector<uint32_t> _cell_values;                // indicator value per cell, for the surface debug view and the backdrop
+        std::vector<uint32_t> _cell_pixels;                // average BGRA per cell
+        std::vector<uint32_t> _cell_values;                // indicator value per cell
         bool _highlight_styles_dark{ false };              // `_dark_background` the highlight styles were made for
-        std::vector<char> _style_bytes;                    // style of every document byte, for the styled modes
+        std::vector<char> _style_bytes;                    // style of every document byte
         std::vector<rasterizer::cell_info> _cells;         // what the G-buffer holds under each cell
-        std::vector<uint8_t> _cube_bytes;                  // `rasterizer::cube_color` index of every document byte, for the true colour modes
+        std::vector<uint8_t> _cube_bytes;                  // cube colour index of every document byte
 
         npp_utils::sci_control _editor;                    // the view DOOM runs in
         uintptr_t _canvas_buffer_id{ 0 };
@@ -342,13 +337,12 @@ namespace nppdoom
     {
         _canvas_buffer_id = canvas_buffer_id;
         _editor.attach(view_hwnd);
-        // Undo collection stays off for the canvas, or every frame's text replacement would pile up for good.
+        // Turn off undo for the canvas, or every frame would add another undo step.
         _editor.set_undo_collection(false);
         _editor.empty_undo_buffer();
         _canvas_document = _editor.get_doc_pointer();
 
-        // Frames are written with `replace_target_minimal`, from Scintilla 5.3.2 as shipped since Notepad++ 8.4.8.
-        // NOTE: Checked with a one-space write into the new canvas.
+        // Frames need `replace_target_minimal` (Notepad++ 8.4.8 and later), so try it with one space.
         _editor.target_whole_document();
         if (_editor.replace_target_minimal(" ") != 1) { return false; }
 
@@ -402,15 +396,13 @@ namespace nppdoom
 
     void render_context::impl::present(const ::mj_frame_t& frame) noexcept
     {
-        if (_editor.get_doc_pointer() != _canvas_document) { return; }   // a view showing another document keeps it
+        if (_editor.get_doc_pointer() != _canvas_document) { return; }   // another document is in the view
         const steady_clock::time_point begin_tp = steady_clock::now();
         ::SendMessageW(_editor.get_hwnd(), WM_SETREDRAW, FALSE, 0);
-        // NOTE: Only a zero event mask keeps the frame write silent.
-        // Plugins widen the mask. (e.g: ComparePlus adds `SC_PERFORMED_USER`, which every indicator fill carries)
-        // Each notification reaches Notepad++ and every plugin. (about 10 ms a frame for the fills alone)
+        // NOTE: Every change notification reaches Notepad++ and all plugins, and plugins may widen the mask, so mask everything during the write.
         const sci::modification_flags org_event_mask = _editor.get_mod_event_mask();
         _editor.set_mod_event_mask(sci::modification_flags::none);
-        // Read-only between frames. (keys, pastes and other plugins can't edit it)
+        // The canvas stays read-only between frames, so nothing else edits it.
         _editor.set_read_only(false);
         steady_clock::time_point setup_tp = begin_tp, converted_tp = begin_tp;
         bool drawn = false;
@@ -422,7 +414,7 @@ namespace nppdoom
             converted_tp = _applied_mode == render_mode::surface_debug
                 ? this->_draw_color_cells(frame)
                 : this->_draw_frame_text(frame);
-            // NOTE: The view can still scroll, as "scroll beyond last line" lets it move past the frame's last row.
+            // "Scroll beyond last line" still lets the view scroll past the frame.
             if (_editor.get_first_visible_line() != 0) {
                 _editor.set_first_visible_line(0);
             }
@@ -432,7 +424,7 @@ namespace nppdoom
         _editor.set_mod_event_mask(org_event_mask);
         const steady_clock::time_point sci_tp = steady_clock::now();
         ::SendMessageW(_editor.get_hwnd(), WM_SETREDRAW, TRUE, 0);
-        ::InvalidateRect(_editor.get_hwnd(), NULL, FALSE);
+        ::InvalidateRect(_editor.get_hwnd(), nullptr, FALSE);
         ::UpdateWindow(_editor.get_hwnd()); // paint right away so its cost shows up in the stats
         if (drawn) {
             kExceptionGuard.invoke("frame stats", [&] {
@@ -455,7 +447,7 @@ namespace nppdoom
     // Text grid
     //
 
-    // The text frame, or another buffer laid out like the document, such as its styling.
+    // A grid over the text frame, or over another buffer with the same layout.
     rasterizer::text_grid render_context::impl::_grid_with_document_layout(std::vector<char>& bytes) { return { _cols, _rows, _stride, bytes }; }
     rasterizer::text_grid render_context::impl::_text_frame_grid() { return this->_grid_with_document_layout(_text_frame_buffer); }
 
@@ -467,7 +459,7 @@ namespace nppdoom
         }
     }
 
-    // Frame bytes the document holds, without the last line end. (a document of `_rows` lines)
+    // The frame text without its last line end, so the document has `_rows` lines.
     std::string_view render_context::impl::_frame_text() const
     {
         const auto text = std::span(_text_frame_buffer).first(_text_frame_buffer.empty() ? 0 : _text_frame_buffer.size() - 1);
@@ -486,8 +478,7 @@ namespace nppdoom
         _editor.set_x_offset(0);
     }
 
-    // Fits a 4:3 grid into the visible area at the current zoom. (zooming the editor trades glyph size for detail)
-    // Cheap to call every frame. (recomputed only when the `grid_key` changes)
+    // Fits a 4:3 grid into the view at the current zoom. Cheap when nothing changed.
     void render_context::impl::_ensure_grid()
     {
         grid_key key;
@@ -502,7 +493,7 @@ namespace nppdoom
         if (key == _grid_key && !_text_frame_buffer.empty()) { return; }
         _grid_key = key;
 
-        // Cell size at the current zoom, measured over 10 chars to keep the fractional part of the width.
+        // Measure 10 chars to keep the fraction of the cell width.
         const double cell_w = static_cast<double>(key.text_w) / 10.0;
         const double cell_h = static_cast<double>(key.text_h);
         if (cell_w <= 0.0 || cell_h <= 0.0) { return; }
@@ -511,7 +502,7 @@ namespace nppdoom
         for (int i = 0, n = _editor.get_margins(); i < n; ++i) {
             margins_w += _editor.get_margin_width_n(i);
         }
-        // Leaves one column spare, since the line number margin can grow by a digit once the grid is written.
+        // Leave a spare column, as the line number margin can grow a digit.
         const int avail_cols = static_cast<int>(static_cast<double>(key.client_w - margins_w) / cell_w) - 1;
         const int avail_rows = static_cast<int>(_editor.lines_on_screen());
 
@@ -521,7 +512,7 @@ namespace nppdoom
         } else {
             new_rows = static_cast<int>(avail_cols * cell_w / kTargetAspect / cell_h);    // width bound
         }
-        // The caps scale the whole grid down. (it keeps its 4:3 shape)
+        // The caps shrink the whole grid, keeping 4:3.
         if (new_cols > kMaxGridCols) {
             new_cols = kMaxGridCols;
             new_rows = static_cast<int>(new_cols * cell_w / kTargetAspect / cell_h);
@@ -554,12 +545,12 @@ namespace nppdoom
     // Canvas
     //
 
-    // Hands the canvas back as plain editable text once DOOM stops, if it is still in the view.
+    // Makes the canvas normal editable text again, if it is still in the view.
     void render_context::impl::_release_canvas()
     {
         if (_editor.get_doc_pointer() != _canvas_document) { return; }
         _editor.set_read_only(false);
-        // With undo collection, text typed into it later marks it modified. (closing it asks first)
+        // Undo back on, so later typing marks it modified and closing asks to save.
         _editor.set_undo_collection(true);
         _editor.empty_undo_buffer();
         this->_clear_styling();
@@ -572,23 +563,24 @@ namespace nppdoom
     // Status bar
     //
 
-    // Writes the render stats into the language field of the status bar. (Notepad++ has no field for plugins)
-    // NOTE: Notepad++ writes the field over on buffer switches and language changes.
+    // Borrows the status bar's language field. Notepad++ writes over it on buffer switches and language changes.
     void render_context::impl::_update_status_bar() const
     {
         const std::wstring text = _stats_text.empty()
             ? std::wstring(plugin::kPluginName)
             : std::format(L"{}: {}", plugin::kPluginName, _stats_text);
-        ::SendMessageW(plugin::instance().getNppData()._nppHandle, NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(text.c_str()));
+        ::SendMessageW(plugin::instance().get_npp_data()._nppHandle, 
+            NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(text.c_str()));
     }
 
     // Puts the status bar back to the language name if the canvas is still shown.
     void render_context::impl::_restore_status_bar() const
     {
-        const HWND npp = plugin::instance().getNppData()._nppHandle;
+        const HWND npp = plugin::instance().get_npp_data()._nppHandle;
         if (static_cast<uintptr_t>(::SendMessageW(npp, NPPM_GETCURRENTBUFFERID, 0, 0)) != _canvas_buffer_id) { return; }
         const std::wstring desc = npp_utils::get_current_language_description(npp);
-        ::SendMessageW(npp, NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(desc.c_str()));
+        ::SendMessageW(npp, 
+            NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(desc.c_str()));
     }
 
 
@@ -616,7 +608,7 @@ namespace nppdoom
             _editor.style_set_fore(style, static_cast<sci::colour>(fore));
         };
         const COLORREF back_rgb = static_cast<COLORREF>(back), plain_rgb = static_cast<COLORREF>(plain);
-        // From the background toward the look's colour. (a stronger tone stands out more on any theme)
+        // Blend from the background toward the look's colour.
         const auto blend = [&](const COLORREF to_rgb, const float tone) {
             const auto mix = [tone](const BYTE from, const BYTE to) {
                 return static_cast<BYTE>(static_cast<float>(from) + (static_cast<float>(to) - static_cast<float>(from)) * tone + 0.5f);
@@ -632,7 +624,7 @@ namespace nppdoom
         _highlight_styles_dark = _dark_background;
     }
 
-    // Black like a terminal in any theme.
+    // Black background in every theme, like a terminal.
     void render_context::impl::_apply_true_color_styles()
     {
         const std::string font = _editor.style_get_font(STYLE_DEFAULT);
@@ -653,8 +645,8 @@ namespace nppdoom
         }
     }
 
-    // The block indicator as opaque boxes, under the text for the backdrop or over the spaces for the surface debug view.
-    // Never restored, as the indicator is ours.
+    // Opaque boxes, under the text for the backdrop and over the spaces for the surface debug view.
+    // Not restored, as the indicator is ours.
     void render_context::impl::_apply_block_indicator_style()
     {
         // under_text: true = under the text, false = over it
@@ -666,8 +658,7 @@ namespace nppdoom
         _editor.indic_set_under(_block_indicator_id, under_text);
     }
 
-    // Styles and indicator settings of the current mode.
-    // NOTE: Notepad++ clears all styles (`SCI_STYLECLEARALL`) on buffer activation and on restyles.
+    // Styles and indicator settings of the current mode. Notepad++ clears styles on buffer switches and restyles.
     void render_context::impl::_apply_render_mode_styles()
     {
         if (_applied_mode == render_mode::highlight) {
@@ -722,8 +713,8 @@ namespace nppdoom
     // Frame drawing
     //
 
-    // Draws the frame in a text mode and returns when its own work ended and its Scintilla calls began.
-    // Everything a mode computes from the frame runs before that point. (the stats keep the two apart)
+    // Draws the frame as text and returns when the Scintilla calls began.
+    // Keep all conversion before that point, so the stats can tell the two apart.
     steady_clock::time_point render_context::impl::_draw_frame_text(const ::mj_frame_t& frame)
     {
         const render_mode mode = _applied_mode;
@@ -751,7 +742,7 @@ namespace nppdoom
         const steady_clock::time_point converted_tp = steady_clock::now();
 
         {
-            // NOTE: Replaces the whole document, not just the frame's length of it. (a stray edit may have changed the length)
+            // NOTE: Replace the whole document, as a stray edit may have changed its length.
             _editor.target_whole_document();
             _editor.replace_target_minimal(this->_frame_text());
             _stats.sci_calls += 2;
@@ -798,8 +789,7 @@ namespace nppdoom
         _stats.runs += count_equal_value_runs(_cube_bytes);
     }
 
-    // Indicator value of the dark picture colour behind the level per cell, 0 for cells left black.
-    // Needs `_cell_pixels` from `_build_true_color_styling`.
+    // Backdrop box colour per cell, 0 for none. Needs `_cell_pixels` from `_build_true_color_styling`.
     void render_context::impl::_build_backdrop()
     {
         _cell_values.resize(_cells.size());
@@ -809,7 +799,7 @@ namespace nppdoom
         }
     }
 
-    // Fills document bytes [begin, end) with the block indicator in `value`, setting the value only when it changes.
+    // Fills [begin, end) with `value`, setting the value only when it changes.
     void render_context::impl::_fill_block_indicator_range(const size_t begin, const size_t end, const uint32_t value, uint32_t& current_value)
     {
         if (value != current_value) {
@@ -821,8 +811,8 @@ namespace nppdoom
         _stats.sci_calls++;
     }
 
-    // Boxes `_cell_values` under the text, one indicator fill per run of equal colour in a row.
-    // NOTE: Fills every box again each frame. (the frame's text replacement drops them)
+    // One fill per run of equal colour in a row.
+    // NOTE: Refill every frame, since replacing the text drops the boxes.
     void render_context::impl::_fill_backdrop()
     {
         _editor.set_indicator_current(_block_indicator_id);
@@ -844,7 +834,6 @@ namespace nppdoom
     {
         const size_t cell_count = static_cast<size_t>(_cols) * _rows;
 
-        // Average picture colour of every cell.
         _cell_pixels.resize(cell_count);
         _resizer.resize(rasterizer::frame_rgb_pixels(frame), frame.width, frame.height, _cols, _rows, _cell_pixels);
 
@@ -864,7 +853,7 @@ namespace nppdoom
 
         _editor.set_indicator_current(_block_indicator_id);
 
-        // Merge equal colours into runs and only fill the runs that differ from the previous frame.
+        // Fill only the runs that changed since the last frame.
         uint32_t current_value = 0;
         for (int y = 0; y < _rows; ++y) {
             const auto values = rasterizer::slice_row(_cell_values, _cols, y);

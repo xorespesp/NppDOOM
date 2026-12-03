@@ -19,7 +19,7 @@
 #include <string_view>
 #include <type_traits>
 
-namespace utils
+namespace nppdoom::utils
 {
     namespace string
     {
@@ -71,8 +71,7 @@ namespace utils
 
     } // namespace
 
-    // Keeps exceptions from leaving code called through C, and reports each one it stops to `handler`.
-    // No exception may unwind through the C caller of a Win32 callback, C API callback or DLL export.
+    // Stops exceptions from leaving code that C calls, such as Win32 callbacks and DLL exports, and reports each one to `handler`.
     struct exception_guard final {
     public:
         using handler_type = void (*)(std::string_view where, std::string_view what) noexcept;
@@ -94,7 +93,7 @@ namespace utils
         std::invoke_result_t<Fn&> invoke(const std::string_view where, std::invoke_result_t<Fn&> fallback, Fn&& fn) const noexcept
         {
             try { return std::invoke(fn); }
-            catch (...) { report_exception(where, std::current_exception()); return fallback; }
+            catch (...) { this->report_exception(where, std::current_exception()); return fallback; }
         }
 
         template <class Fn>
@@ -102,7 +101,7 @@ namespace utils
         void invoke(const std::string_view where, Fn&& fn) const noexcept
         {
             try { std::invoke(fn); }
-            catch (...) { report_exception(where, std::current_exception()); }
+            catch (...) { this->report_exception(where, std::current_exception()); }
         }
 
     public:

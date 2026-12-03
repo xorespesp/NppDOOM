@@ -20,7 +20,7 @@ namespace nppdoom
             static_cast<doom_session*>(userctx)->_render_ctx.present(*frame);
         }
 
-        // Quit from the menu or a fatal error, called inside `MJ_Create` / `MJ_Tick`. (which then return 0)
+        // Called inside `MJ_Create` or `MJ_Tick` when DOOM quits or hits a fatal error. They then return 0.
         static void on_exit(void* userctx, int code, const ::mj_u8char_t* message) noexcept
         {
             auto& session = *static_cast<doom_session*>(userctx);
@@ -53,7 +53,7 @@ namespace nppdoom
     // Lifetime
     //
 
-    doom_session::doom_session(options opts, SelectedIWADSource target_iwad_source)
+    doom_session::doom_session(options opts, iwad_source target_iwad_source)
         : _iwad{ std::move(target_iwad_source) }
     {
         //
@@ -86,7 +86,7 @@ namespace nppdoom
         // Engine start
         //
         {
-            // The engine makes only the last folder of its path. (failing here only loses settings and saves)
+            // The engine only creates the last folder. Failing here only loses settings and saves.
             if (std::error_code ec; !std::filesystem::create_directories(opts.engine_config_dir, ec) && ec) {
                 NPPDOOM_LOG_WARN(L"couldn't make {}", opts.engine_config_dir.native());
             }
@@ -99,7 +99,7 @@ namespace nppdoom
             host.log = &engine_callbacks::on_log;
 
             ::mj_options_t engine_options{};
-            _iwad.Fill(engine_options);
+            _iwad.fill_options(engine_options);
             engine_options.config_dir = config_dir.c_str();
             engine_options.enable_gbuffer = 1;
 
@@ -116,7 +116,7 @@ namespace nppdoom
 
     bool doom_session::try_stop() noexcept
     {
-        // NOTE: Not inside a tick, as a stopped session may be destroyed right away. (which unloads the engine under the running frame)
+        // NOTE: Never inside a tick. The session may be destroyed right after, unloading the engine under its frame.
         if (_in_tick) { return false; }
         if (_stopped) { return true; }
         _stopped = true;
@@ -153,7 +153,7 @@ namespace nppdoom
         };
         const flag_guard in_tick_guard{ _in_tick };
 
-        // Nothing throws out of the tick. (the engine callbacks have their own exception guards)
+        // The engine callbacks catch their own exceptions, so nothing throws out of here.
         const bool running = _tick_fn() != 0;
         return running && !_stop_requested;
     }
@@ -181,7 +181,7 @@ namespace nppdoom
     bool doom_session::is_focused() const
     {
         if (_paused || ::GetFocus() != _render_ctx.get_view_hwnd()) { return false; }
-        // NOTE: Menus and window moves count as elsewhere. (they read keys while the focus stays on the view)
+        // NOTE: Menus and window moves read keys while the view keeps the focus.
         return !utils::is_menu_active() && !utils::is_window_moving_or_sizing();
     }
 

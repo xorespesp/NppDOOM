@@ -81,12 +81,12 @@ namespace nppdoom
             // The release goes to DOOM wherever the focus is.
             _routes[i] = route::notepad;
             const int key = std::exchange(_keys[i], 0);
-            // An engine key that several virtual keys send goes up only when none of them holds it.
+            // Several keys can send the same engine key, so release it only when none of them is still down.
             if (doom && !this->_doom_holds(key)) { doom->post_key(key, 0, false); }
             return doom_focused;
         }
 
-        // Ctrl and Alt combinations stay with Notepad++, as the key mapping passes neither modifier to DOOM.
+        // Ctrl and Alt shortcuts go to Notepad++, as the Ctrl / Alt keys themselves aren't mapped to DOOM.
         const bool with_modifier = ::GetKeyState(VK_CONTROL) < 0 || ::GetKeyState(VK_MENU) < 0;
         if (!doom_focused || with_modifier) { return false; }
 
@@ -102,7 +102,7 @@ namespace nppdoom
         case VK_OEM_PERIOD: if (!repeated) { doom->cycle_render_mode(1); } return true;
         case VK_OEM_COMMA:  if (!repeated) { doom->cycle_render_mode(-1); } return true;
         case VK_F12:        if (!repeated) { doom->toggle_surface_debug(); } return true;
-        default:            return npp_utils::sci::is_editing_key(vk);    // keys that would edit the canvas or move its caret go nowhere
+        default:            return npp_utils::sci::is_editing_key(vk);    // block keys that would edit the canvas or move its caret
         }
     }
 

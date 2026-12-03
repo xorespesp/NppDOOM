@@ -1,126 +1,113 @@
 #pragma once
-#include "npp/PluginInterface.h" // All difinitions of plugin interface
+#include "npp/PluginInterface.h"
 #include "utils.hh"
 
 #include <array>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
+namespace nppdoom
+{
+    class plugin final {
+    public:
+        static constexpr std::wstring_view kPluginName{ L"NppDOOM" };    // name in the Plugins menu
+        static constexpr int kNumOfCommands{ 4 };                        // menu items, separators included
 
-class plugin final {
-public:
-    static constexpr std::wstring_view kPluginName{ L"NppDOOM" }; // [STEP 1] Here define your plugin name
-    static constexpr int kNumOfCommands{ 4 }; // [STEP 2] Here define the number of your plugin commands
+    private:
+        HINSTANCE _dll_instance{};
+        ::NppData _npp_data{};                                   // Notepad++ and Scintilla window handles
+        std::array<::FuncItem, kNumOfCommands> _func_items{};    // the plugin menu, which Notepad++ keeps and writes command IDs into
+        utils::unique_hook _key_hook;
 
-private:
-    HINSTANCE _hInstDLL{};
-    NppData _nppData{}; // The plugin data that Notepad++ needs
-    std::array<FuncItem, kNumOfCommands> _pluginFuncItems{}; // The data of Notepad++ that you can use in your plugin commands
-    utils::unique_hook _keyHook;
+    private:
+        plugin() = default;
+        ~plugin() = default;
+        plugin(const plugin&) = delete;
+        plugin& operator=(const plugin&) = delete;
 
-private:
-    plugin() = default;
-    ~plugin() = default;
-    plugin(const plugin&) = delete;
-    plugin& operator=(const plugin&) = delete;
+    public:
+        static plugin& instance() noexcept {
+            static plugin inst{};
+            return inst;
+        }
 
-public:
-    static plugin& instance() noexcept {
-        static plugin inst_{};
-        return inst_;
-    }
+    public:
+        constexpr std::span<::FuncItem> get_func_items() noexcept { return _func_items; }
 
-public:
-    constexpr const FuncItem* getPluginFuncsArray() const noexcept { return _pluginFuncItems.data(); }
-    constexpr FuncItem* getPluginFuncsArray() noexcept { return _pluginFuncItems.data(); }
+        constexpr const ::NppData& get_npp_data() const noexcept { return _npp_data; }
+        constexpr void set_npp_data(const ::NppData& npp_data) noexcept { _npp_data = npp_data; }
 
-    constexpr const NppData& getNppData() const noexcept { return _nppData; }
-    constexpr void setNppData(const NppData& nppData) noexcept { _nppData = nppData; }
+        // Called from `DllMain` when the DLL loads, under the loader lock.
+        void on_module_attach(HINSTANCE dll_instance);
 
-    //
-    // It will be called while plugin module loading
-    //
-    void onPluginModuleAttach(HINSTANCE hModule);
+        // Called from `DllMain` when the DLL unloads, under the loader lock.
+        void on_module_detach();
 
-    //
-    // It will be called while plugin module unloading
-    //
-    void onPluginModuleDetach();
+        // Starts the plugin. Call once, after `set_npp_data`.
+        void init();
 
-    //
-    // Initialization of your plugin 
-    // (You should fill your plugins commands here)
-    //
-    void pluginInit();
+        // Releases what the plugin holds before Notepad++ exits.
+        void shutdown();
 
-    //
-    // Clean up your plugin
-    // (Especially for the shortcut)
-    //
-    void pluginCleanUp();
+        // Messages that Notepad++ passes to the `messageProc` export.
+        LRESULT process_npp_message(UINT msg, WPARAM wparam, LPARAM lparam);
 
-    //
-    // Here you can process the Npp Messages 
-    // I will make the messages accessible little by little, according to the need of plugin development.
-    // Please let me know if you need to access to some messages :
-    // http://sourceforge.net/forum/forum.php?forum_id=482781
-    //
-    LRESULT processNppMessage(UINT uMsg, WPARAM wParam, LPARAM lParam);
+        void process_npp_notification(const ::SCNotification& notify);
 
-    void processNppNotification(const SCNotification& nppn);
+    private:
+        // Helper function to register plugin commands
+        // Returns `false` for an index out of range or a null `func`.
+        bool _register_command(
+            const size_t index,                  // zero based number to indicate the order of command
+            const std::wstring_view name,        // the command name that you want to see in plugin menu
+            const ::PFUNCPLUGINCMD func,         // the symbol of function (function pointer) associated with this command. The body should be defined below.
+            const bool check_on_init,            // (optional) Make this menu item be checked visually
+            ::ShortcutKey* const shortcut_key    // (optional) Define a shortcut to trigger this command
+        ) {
+            if (index >= kNumOfCommands) { return false; }
+            if (!func) { return false; }
 
-private:
+            ::FuncItem& new_func = _func_items[index];
+            ::lstrcpyW(new_func._itemName, name.data());
+            new_func._pFunc = func;
+            new_func._init2Check = check_on_init;
+            new_func._pShKey = shortcut_key;
 
-    //
-    // Helper function to register plugin commands
-    //
-    bool _registerPluginCommand(
-        const size_t cmdIndex,               // zero based number to indicate the order of command
-        const std::wstring_view cmdName,     // the command name that you want to see in plugin menu
-        const PFUNCPLUGINCMD pCmdFunc,       // the symbol of function (function pointer) associated with this command. The body should be defined below. See Step 4.
-        const bool bCheckOnInit,             // (optional) Make this menu item be checked visually
-        ShortcutKey* const pShortcutKey      // (optional) Define a shortcut to trigger this command
-    ) {
-        if (cmdIndex >= kNumOfCommands) { return false; }
-        if (!pCmdFunc) { return false; }
+            return true;
+        }
 
-        FuncItem& new_func = _pluginFuncItems[cmdIndex];
-        ::lstrcpyW(new_func._itemName, cmdName.data());
-        new_func._pFunc = pCmdFunc;
-        new_func._init2Check = bCheckOnInit;
-        new_func._pShKey = pShortcutKey;
+        bool _register_separator(const size_t index) {
+            if (index >= kNumOfCommands) { return false; }
+            // NOTE: Notepad++ draws an item without a function as a separator line.
+            _func_items[index] = ::FuncItem{};
+            return true;
+        }
 
-        return true;
-    }
+        // `WH_KEYBOARD` hook procedure on the Notepad++ UI thread. (not the global `WH_KEYBOARD_LL`)
+        // https://learn.microsoft.com/windows/win32/winmsg/keyboardproc
+        static LRESULT CALLBACK _key_hook_proc(int code, WPARAM wparam, LPARAM lparam) noexcept;
 
-    bool _registerMenuSeparator(const size_t cmdIndex) {
-        if (cmdIndex >= kNumOfCommands) { return false; }
-        // NOTE: Notepad++ draws an item without a function as a separator line.
-        _pluginFuncItems[cmdIndex] = FuncItem{};
-        return true;
-    }
+    public:
+        //
+        // Commands
+        //
 
-    // `WH_KEYBOARD` hook procedure on the Notepad++ UI thread. (not the global `WH_KEYBOARD_LL`)
-    // https://learn.microsoft.com/ko-kr/windows/win32/winmsg/keyboardproc
-    static LRESULT CALLBACK _keyHookProc(int nCode, WPARAM wParam, LPARAM lParam) noexcept;
+        static void command_open_iwad_folder();
+        static void command_start_doom();
+        static void command_stop_doom();
+        static void command_pause_doom();
+        static void command_resume_doom();
+        static void command_about();
 
-    //----------------------------------------------//
-    //-- STEP 4. DEFINE YOUR ASSOCIATED FUNCTIONS --//
-    //----------------------------------------------//
-public:
-    static void COMMAND_OpenIWADFolder();
-    static void COMMAND_StartDOOM();
-    static void COMMAND_StopDOOM();
-    static void COMMAND_PauseDOOM();
-    static void COMMAND_ResumeDOOM();
-    static void COMMAND_About();
+    public:
+        // Every caught exception ends up here.
+        static void on_caught_exception(std::string_view where, std::string_view what) noexcept;
 
-public:
-    // Every caught exception ends up here
-    static void OnCaughtException(std::string_view where, std::string_view what) noexcept;
+    }; // class
 
-}; // class
+    // Guards every entry point that Notepad++, Windows or the engine calls through C.
+    inline constexpr utils::exception_guard kExceptionGuard{ &plugin::on_caught_exception };
 
-// Guards every entry point that Notepad++, Windows or the engine calls through C.
-inline constexpr utils::exception_guard kExceptionGuard{ &plugin::OnCaughtException };
+} // namespace

@@ -7,11 +7,11 @@
 #include <optional>
 #include <string>
 
-namespace npp_utils
+namespace nppdoom::npp_utils
 {
     // None on error.
     // https://npp-user-manual.org/docs/plugin-communication/#2028-nppm-getcurrentscintilla
-    inline std::optional<HWND> get_current_scintilla_hwnd(const NppData& npp_data)
+    inline std::optional<HWND> get_current_scintilla_hwnd(const ::NppData& npp_data)
     {
         int view = -1;
         ::SendMessageW(npp_data._nppHandle, NPPM_GETCURRENTSCINTILLA, 0, reinterpret_cast<LPARAM>(&view));

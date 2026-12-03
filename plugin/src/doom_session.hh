@@ -34,21 +34,20 @@ namespace nppdoom
         //
         
         // Loads a fresh engine and starts DOOM in the view.
-        // (On failure the view is back to plain editing, and it throws `std::runtime_error`)
-        doom_session(options opts, SelectedIWADSource target_iwad_source);
+        // (On failure the view is back to normal editing, and it throws `std::runtime_error`)
+        doom_session(options opts, iwad_source target_iwad_source);
         doom_session(const doom_session&) = delete;
         doom_session& operator=(const doom_session&) = delete;
 
-        // Stops DOOM and hands the view back to plain editing. (the engine unloads with the session)
-        // Inside a tick it can't, and returns `false` without doing anything.
+        // Stops DOOM and returns the view to normal editing. The engine unloads when the session is destroyed.
+        // Does nothing and returns `false` inside a tick.
         [[nodiscard]] bool try_stop() noexcept;
 
-        // Asks for a stop at a safe point, `tick` returning `false` from now on.
-        // The first reason given is the stop's error.
+        // Asks for a stop outside the tick. `tick` returns `false` from then on, and the first reason becomes the stop's error.
         void request_stop(std::wstring reason = {}) noexcept;
         bool stop_requested() const noexcept { return _stop_requested; }
 
-        // The stop's error, if any. (the engine's, or the first reason given to `request_stop`)
+        // The engine's error, or the first reason given to `request_stop`, if any.
         std::optional<std::wstring> take_error() noexcept {
             return std::exchange(_stop_error, std::nullopt);
         }
@@ -58,7 +57,8 @@ namespace nppdoom
         // Playback
         //
         
-        // One engine tick, skipped while paused or already ticking. `false` once DOOM has stopped for good or was asked to stop.
+        // Runs one engine tick, or nothing while paused or already in a tick.
+        // Returns `false` once DOOM has quit or a stop was requested.
         bool tick();
 
         void pause();
@@ -91,7 +91,7 @@ namespace nppdoom
         bool _stop_requested{ false };
         bool _stopped{ false };
 
-        SelectedIWADSource _iwad;         // NOTE: ahead of `_engine_module` (the engine module unloads first)
+        iwad_source _iwad;  // NOTE: ahead of `_engine_module` (the engine module unloads first)
         utils::unique_module _engine_module;
 
         ::mj_create_fn _create_fn{ nullptr };

@@ -9,14 +9,14 @@ namespace nppdoom::rasterizer
 {
     namespace
     {
-        // A C array as a span, empty when `data` is `NULL`. (the engine leaves the G-buffer arrays `NULL` when it is off)
+        // Empty when `data` is `NULL`, as the G-buffer arrays are while it is off.
         template <class T>
         std::span<const T> span_from_nullable(const T* const data, const int count)
         {
             return data ? std::span<const T>{ data, static_cast<size_t>(std::max(count, 0)) } : std::span<const T>{};
         }
 
-        // `ramp` goes from no ink to most ink, flipped on a dark background. (ink is light there)
+        // `ramp` runs from no ink to the most ink. Bright cells get more ink on a dark background and less on a light one.
         char ramp_glyph(const std::string_view ramp, const float brightness, const bool dark_background)
         {
             const float ink = std::clamp(dark_background ? brightness : 1.0f - brightness, 0.0f, 1.0f);
@@ -26,7 +26,7 @@ namespace nppdoom::rasterizer
         // Glyph for an outline running at `slope_deg` (0..180 deg, y up), `low` when it sits in the lower half of the cell.
         char slope_glyph(const double slope_deg, const bool low)
         {
-            // `/` and `\` already cover fairly steep lines. (glyphs are taller than wide)
+            // Glyphs are taller than wide, so `/` and `\` cover fairly steep lines.
             if (slope_deg < 20.0 || slope_deg >= 160.0) { return low ? '_' : '-'; }
             if (slope_deg < 75.0) { return '/'; }
             if (slope_deg < 105.0) { return '|'; }
@@ -45,15 +45,15 @@ namespace nppdoom::rasterizer
         constexpr bool is_sprite(const cell_look look) { return look >= cell_look::monster && look < cell_look::count; }
         constexpr bool is_held_weapon(const cell_look look) { return look >= cell_look::held_light && look <= cell_look::held_super; }
 
-        // Glyph ramps of the remaining looks, from no ink to the most ink.
-        // Outside 2D parts no glyph repeats across kinds, except in `kTextureRamp`, which picks level fills by picture detail instead of kind.
+        // Ramps for the other looks, from no ink to the most ink.
+        // Outside 2D parts no two kinds share a glyph, except in `kTextureRamp`.
         constexpr std::string_view kOverlayRamp{ " .`:_+*?%S#@" };
         constexpr std::string_view kWallRamp{ " '\"" };
         constexpr std::string_view kFloorRamp{ ".," };              // no blank (walkable floor always shows)
         constexpr std::string_view kCeilingRamp{ " `" };
         constexpr std::string_view kHeldWeaponRamp{ " :;" };
         constexpr std::string_view kTextureRamp{ "`.,':;\"~^" };    // level fills with `glyph_options::texture_detail`, no blank
-        constexpr float kTextureCurve{ 0.75f };                     // power on the toned brightness (for midtones to reach the denser glyphs)
+        constexpr float kTextureCurve{ 0.75f };                     // lifts midtones toward the denser glyphs
         constexpr std::string_view kMonsterRamp{ "xXHM@" };
 
         constexpr float kSpriteCover{ 0.25f };                      // share of a cell a sprite needs to claim it
@@ -74,7 +74,7 @@ namespace nppdoom::rasterizer
             constexpr bool is_exit_special(const uint16_t special) { return special == 11 || special == 51 || special == 52 || special == 124; }
         }
 
-        // Pickups go by sprite, everything else by its current flags. (`P_TouchSpecialThing` tells pickups apart by sprite)
+        // Pickups go by sprite, as in `P_TouchSpecialThing`. Everything else goes by its current flags.
         cell_look thing_look(const ::mj_thing_t& thing)
         {
             using namespace doom;
@@ -158,13 +158,12 @@ namespace nppdoom::rasterizer
         }
 
         // Reads the G-buffer pixels of one text cell.
-        // A sprite covering `kSpriteCover` of the cell claims it without the most pixels. (to keep small sprites from vanishing)
-        // Monsters claim before other sprites.
+        // A sprite that covers `kSpriteCover` of it claims the cell, so small sprites don't vanish. Monsters go first.
         cell_info read_cell(const gbuffer_view& gb, const pixel_rect& rect)
         {
             const auto [x0, x1] = rect.x;
             const auto [y0, y1] = rect.y;
-            // A short linear table beats a hash map. (cells cover a handful of pixels)
+            // A cell covers only a few pixels, so a small linear table is enough.
             std::array<uint16_t, 64> ids{};
             std::array<int, 64> counts{};
             std::array<int, 64> light_sums{};
@@ -231,7 +230,7 @@ namespace nppdoom::rasterizer
                 if ((MJ_SURFACE_KIND(a) == MJ_SURFACE_FLOOR) != (MJ_SURFACE_KIND(b) == MJ_SURFACE_FLOOR)) { ++floor_edges; }
             };
 
-            // Each pixel boundary belongs to the cell of its left/upper pixel. (no boundary is drawn twice)
+            // Each boundary belongs to the cell of its left or upper pixel, so none is counted twice.
             for (int y = y0; y < y1; ++y) {
                 for (int x = x0; x < x1; ++x) {
                     const uint16_t id = gb.get_surface(x, y);
@@ -265,11 +264,11 @@ namespace nppdoom::rasterizer
             return glyph;
         }
 
-        constexpr double kTrueSaturation{ 1.6 };    // Doom's palette is muted; this brings its reds, browns and greens out
-        constexpr double kTrueMinPeak{ 110.0 };     // floor of the brightest channel (for dark cells to show on black)
+        constexpr double kTrueSaturation{ 1.6 };    // brings out Doom's muted reds, browns and greens
+        constexpr double kTrueMinPeak{ 110.0 };     // minimum for the brightest channel, so dark cells show on black
         constexpr double kTrueLiftGamma{ 0.45 };    // brightness curve the ink follows
 
-        constexpr double kBackdropLiftGamma{ 0.5 };    // raises dark colours (for a backdrop behind dim and far walls)
+        constexpr double kBackdropLiftGamma{ 0.5 };    // lifts dark colours, so dim and far walls get a backdrop
         constexpr double kBackdropScale{ 0.45 };       // keeps the backdrop well below the glyphs drawn on it
 
     } // namespace
@@ -414,10 +413,10 @@ namespace nppdoom::rasterizer
             const float image = v / 255.0f;
 
             if (look == cell_look::overlay) { return ramp_glyph(kOverlayRamp, image, opt.dark_background); }
-            // Brightness starts at 0.3. (for monsters in the dark to show)
+            // Start at 0.3 so monsters in the dark still show.
             if (look == cell_look::monster) { return ramp_glyph(kMonsterRamp, 0.3f + 0.7f * image, opt.dark_background); }
             if (is_sprite(look)) { return look_glyph; }
-            // Level cells next to a monster stay blank, which sets the monster apart from what is behind it.
+            // Blank the level cells next to a monster so it stands out.
             if (!is_held_weapon(look) && (is_monster(x - 1, y) || is_monster(x + 1, y) || is_monster(x, y - 1) || is_monster(x, y + 1))) {
                 return ' ';
             }
@@ -429,8 +428,8 @@ namespace nppdoom::rasterizer
             const float lit = 1.0f - std::min(cell.light, static_cast<float>(MJ_LIGHT_LEVELS - 1)) / (MJ_LIGHT_LEVELS - 1);
             float shaded = lit * (1.0f - opt.texture_mix) + image * opt.texture_mix;
             if (look == cell_look::wall) {
-                // Walls darken as they turn away from the viewer. (to bring out corners)
-                // The squared, scaled-down curve leaves only the brightest walls at the densest glyph.
+                // Darken walls that turn away from the viewer, to bring out corners.
+                // Squaring and scaling leave only the brightest walls at the densest glyph.
                 const float facing_cos = static_cast<float>(std::cos(cell.facing * (2.0 * std::numbers::pi / 256.0)));
                 shaded *= 0.5f + 0.5f * std::max(facing_cos, 0.0f);
                 shaded = 0.85f * shaded * shaded;
@@ -496,7 +495,7 @@ namespace nppdoom::rasterizer
         const size_t luma = static_cast<size_t>((r0 * 299.0 + g0 * 587.0 + b0 * 114.0) / 1000.0);
         const double peak = std::max({ r, g, b });
         if (peak <= 0.0) {
-            // Grey ink at `kTrueMinPeak` instead of black on black. (a black cell has no hue to lift)
+            // A black cell has no hue to lift, so use grey ink at `kTrueMinPeak`.
             const int ink = static_cast<int>((kTrueMinPeak * (kCubeLevels - 1) + 127.5) / 255.0);
             return { ink, ink, ink };
         }
@@ -528,7 +527,7 @@ namespace nppdoom::rasterizer
     // Backdrop mode
     //
 
-    // The level gets its picture colour lifted, darkened and snapped to steps of 17, which leaves 7 levels per channel. (the rest stays on black)
+    // Level cells get their picture colour lifted, darkened and rounded down to steps of 17. Other cells get none.
     std::optional<uint32_t> backdrop_color(const cell_look look, const uint32_t bgra)
     {
         static const tone_lut lift = make_gamma_lut(kBackdropLiftGamma);

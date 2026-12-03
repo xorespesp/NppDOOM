@@ -6,7 +6,7 @@ if (NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "Unsupported platform.")
 endif()
 
-# Target names, shared with the subdirectories.
+# Target names
 set(PLUGIN_TARGET_NAME ${PROJECT_NAME})
 set(ENGINE_TARGET_NAME mjdoom)
 set(ENGINE_DLL_TARGET_NAME ${ENGINE_TARGET_NAME}_dll)

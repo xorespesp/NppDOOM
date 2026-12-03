@@ -8,22 +8,22 @@ namespace nppdoom
 {
     class doom_session;
 
-    // Where each key's current stroke goes. (a stroke runs from a press to its release)
-    // A stroke ends where its press went. (Notepad++ must not get the release of a press it never saw)
+    // Sends each key stroke (a press and its release) to Notepad++, DOOM, or nowhere.
+    // A release always goes where its press went, so Notepad++ never gets a release without its press.
     class key_router final
     {
     public:
-        // `true` stops the key here. `doom` is null while DOOM isn't running.
+        // Returns `true` to block the key. `doom` is null while DOOM isn't running.
         bool process_key_event(DWORD vk, bool released, bool repeated, doom_session* doom);
 
-        // Lets go of DOOM's keys in the engine and drops what is left of their strokes.
+        // Releases DOOM's held keys in the engine and ignores the rest of their strokes.
         void drop_doom_strokes(doom_session& doom);
 
     private:
         enum class route : uint8_t {
             notepad,    // also when the key is up
             doom,
-            dropped,    // DOOM let go of the key while it is still down
+            dropped,    // released in DOOM while the key is still held down
         };
 
         bool _doom_holds(int key) const;

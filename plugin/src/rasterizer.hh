@@ -68,8 +68,8 @@ namespace nppdoom::rasterizer
     // BT.601 luma of a BGRA buffer.
     void to_gray(std::span<const uint32_t> bgra, int width, int height, gray_image& out);
 
-    // Resizes by averaging the source area under each output pixel. (slight upscaling works too)
-    // Keeps its filter weights and buffers between calls. (they change only with the sizes)
+    // Resizes by averaging the source area under each output pixel. Works for slight upscaling too.
+    // Keeps its weights and buffers between calls, so calls of the same size allocate nothing.
     class area_resizer final
     {
     public:
@@ -178,7 +178,6 @@ namespace nppdoom::rasterizer
     static_assert(kLookGlyphs.size() == static_cast<size_t>(cell_look::count));
 
     // Base text colour per look, 0xRRGGBB for dark themes, 0 for the editor text colour.
-    // Hues go only to entities that matter in play, the held weapon and the exit.
     constexpr auto kLookColors = std::to_array<uint32_t>({
         0,          // overlay
         0,          // wall
@@ -211,7 +210,6 @@ namespace nppdoom::rasterizer
     static_assert(kLookColors.size() == static_cast<size_t>(cell_look::count));
 
     // Strength of that colour per look, from the editor background (0) to the full colour (1).
-    // Plain level surfaces and decorations are dimmer than what matters in play, and weapons go by firepower.
     constexpr auto kLookTones = std::to_array<float>({
         1.0f,       // overlay
         0.75f,      // wall
@@ -301,7 +299,7 @@ namespace nppdoom::rasterizer
     cube_color true_color_ink(uint32_t bgra);
 
     // Cube colour index per byte of `grid` for the true colour modes, given the average picture colour per cell.
-    // Blanks and line ends take the colour before them in the row, as each colour change costs Scintilla a draw call.
+    // Blanks and line ends keep the colour before them, since each colour change costs a draw call.
     void write_cube_bytes(const text_grid& grid, std::span<const uint32_t> cell_bgra, std::vector<uint8_t>& out);
 
 

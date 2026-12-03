@@ -6,18 +6,18 @@
 #include <utility>
 
 #define NPPDOOM_CALL_LOGGER(LEVEL, ...) \
-        (::utils::simple_logger::enabled(LEVEL) \
-            ? ::utils::simple_logger::instance().log(std::source_location::current(), LEVEL, __VA_ARGS__) \
+        (::nppdoom::utils::simple_logger::enabled(LEVEL) \
+            ? ::nppdoom::utils::simple_logger::instance().log(std::source_location::current(), LEVEL, __VA_ARGS__) \
             : void())
 
-#define NPPDOOM_LOG_TRACE(...)    NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::trace, __VA_ARGS__)
-#define NPPDOOM_LOG_DEBUG(...)    NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::debug, __VA_ARGS__)
-#define NPPDOOM_LOG_INFO(...)     NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::info, __VA_ARGS__)
-#define NPPDOOM_LOG_WARN(...)     NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::warn, __VA_ARGS__)
-#define NPPDOOM_LOG_ERROR(...)    NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::err, __VA_ARGS__)
-#define NPPDOOM_LOG_CRITICAL(...) NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::critical, __VA_ARGS__)
+#define NPPDOOM_LOG_TRACE(...)    NPPDOOM_CALL_LOGGER(::nppdoom::utils::simple_logger::level::trace, __VA_ARGS__)
+#define NPPDOOM_LOG_DEBUG(...)    NPPDOOM_CALL_LOGGER(::nppdoom::utils::simple_logger::level::debug, __VA_ARGS__)
+#define NPPDOOM_LOG_INFO(...)     NPPDOOM_CALL_LOGGER(::nppdoom::utils::simple_logger::level::info, __VA_ARGS__)
+#define NPPDOOM_LOG_WARN(...)     NPPDOOM_CALL_LOGGER(::nppdoom::utils::simple_logger::level::warn, __VA_ARGS__)
+#define NPPDOOM_LOG_ERROR(...)    NPPDOOM_CALL_LOGGER(::nppdoom::utils::simple_logger::level::err, __VA_ARGS__)
+#define NPPDOOM_LOG_CRITICAL(...) NPPDOOM_CALL_LOGGER(::nppdoom::utils::simple_logger::level::critical, __VA_ARGS__)
 
-namespace utils
+namespace nppdoom::utils
 {
     class simple_logger final {
     public:
@@ -44,8 +44,8 @@ namespace utils
 
     public:
         static simple_logger& instance() {
-            static simple_logger inst_{};
-            return inst_;
+            static simple_logger inst{};
+            return inst;
         }
 
         static constexpr bool enabled(const level lv) noexcept { return lv >= min_level; }
@@ -57,7 +57,7 @@ namespace utils
             const std::format_string<Args...> fmt,
             Args&&... args)
         {
-            this->write(src_loc, lv, std::format(fmt, std::forward<Args>(args)...));
+            this->_write(src_loc, lv, std::format(fmt, std::forward<Args>(args)...));
         }
 
         template <typename... Args>
@@ -67,12 +67,12 @@ namespace utils
             const std::wformat_string<Args...> fmt,
             Args&&... args)
         {
-            this->write(src_loc, lv, std::format(fmt, std::forward<Args>(args)...));
+            this->_write(src_loc, lv, std::format(fmt, std::forward<Args>(args)...));
         }
 
     private:
-        void write(const std::source_location& src_loc, level lv, std::string_view msg);
-        void write(const std::source_location& src_loc, level lv, std::wstring_view msg);
+        void _write(const std::source_location& src_loc, level lv, std::string_view msg);
+        void _write(const std::source_location& src_loc, level lv, std::wstring_view msg);
 
     }; // class
 
