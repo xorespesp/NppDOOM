@@ -14,7 +14,7 @@
 
 ### 1. Install [Notepad++](https://notepad-plus-plus.org/downloads/)
 
-Download the x64 installer and install it.
+Download the installer (64-bit recommended) and install it.
 
 > [!NOTE]
 > Notepad++ v8.4.8 or later is required.
@@ -34,7 +34,7 @@ This downloads the latest release and puts it in your Notepad++ plugins folder.
 
 **Or manually**
 
-1. Download `NppDOOM_plugin_x64.zip` from the [latest release](https://github.com/xorespesp/NppDOOM/releases/latest).
+1. From the [latest release](https://github.com/xorespesp/NppDOOM/releases/latest), download the zip for your Notepad++: `NppDOOM_plugin_x64.zip` for 64-bit, `NppDOOM_plugin_x86.zip` for 32-bit or `NppDOOM_plugin_arm64.zip` for ARM64. (`? > About Notepad++` shows which one you have.)
 2. In Notepad++, click `Plugins > Open Plugins Folder...`, make a folder named `NppDOOM`, and extract the zip into it.
 3. Restart Notepad++.
 
@@ -89,9 +89,9 @@ Prerequisites:
 - CMake 3.28+
 - Ninja
 
-```cmd
-> cmake --preset win64-rel
-> cmake --build --preset win64-rel --target install
+```powershell
+PS> cmake --preset win64-rel    # or win32-rel, arm64-rel
+PS> cmake --build --preset win64-rel --target install
 ```
 
 ## License

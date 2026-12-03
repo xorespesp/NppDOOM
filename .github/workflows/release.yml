@@ -1,10 +1,10 @@
-# Builds the x64 plugin zip. A version tag also drafts a GitHub release, published by hand after a test install.
+# Builds the plugin zips for each CPU. A version tag also drafts a GitHub release, published by hand after a test install.
 name: Release
 
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:    # build only, the zips stay as a workflow artifact
+  workflow_dispatch:    # build only, the zips stay as workflow artifacts
 
 permissions:
   contents: write
@@ -15,61 +15,79 @@ defaults:
 
 jobs:
   build:
-    runs-on: windows-2025-vs2026
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { arch: x64,   preset: win64-rel, runner: windows-2025-vs2026,   vcvars: x64 }
+          - { arch: x86,   preset: win32-rel, runner: windows-2025-vs2026,   vcvars: x64_x86 }
+          - { arch: arm64, preset: arm64-rel, runner: windows-11-vs2026-arm, vcvars: arm64 }
     steps:
       - uses: actions/checkout@v7
 
       - name: Set up MSVC
         run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           $before = @{}
           Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvarsall.bat`" ${{ matrix.vcvars }} >nul && set" | ForEach-Object {
             $name, $value = $_ -split '=', 2
             if ($before[$name] -ne $value) { "$name=$value" | Add-Content $env:GITHUB_ENV }
           }
 
       - name: Configure
-        run: cmake --preset win64-rel
+        run: cmake --preset ${{ matrix.preset }}
 
       - name: Build
-        run: cmake --build --preset win64-rel
+        run: cmake --build --preset ${{ matrix.preset }}
 
       - name: Install
-        run: cmake --build --preset win64-rel --target install
+        run: cmake --build --preset ${{ matrix.preset }} --target install
 
       # The plugin list needs its version to match the DLL's.
       - name: Check version
         run: |
-          $version = (Get-Item out/install/win64-rel/NppDOOM/NppDOOM.dll).VersionInfo.ProductVersion
+          $version = (Get-Item out/install/${{ matrix.preset }}/NppDOOM/NppDOOM.dll).VersionInfo.ProductVersion
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
             throw "Tag $env:GITHUB_REF_NAME doesn't match the plugin version $version."
           }
 
-      # Plugins Admin wants the DLL at the zip root, and `install.ps1` fetches this fixed name.
+      # Plugins Admin wants the DLL at the zip root, and `install.ps1` fetches these fixed names.
       - name: Package
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          Push-Location out/install/win64-rel/NppDOOM
-          cmake -E tar cf "$env:GITHUB_WORKSPACE/NppDOOM_plugin_x64.zip" --format=zip (Get-ChildItem -Name)
+          Push-Location out/install/${{ matrix.preset }}/NppDOOM
+          cmake -E tar cf "$env:GITHUB_WORKSPACE/NppDOOM_plugin_${{ matrix.arch }}.zip" --format=zip (Get-ChildItem -Name)
           Set-Location ../symbols
-          cmake -E tar cf "$env:GITHUB_WORKSPACE/NppDOOM_plugin_symbols_x64.zip" --format=zip (Get-ChildItem -Name)
+          cmake -E tar cf "$env:GITHUB_WORKSPACE/NppDOOM_plugin_symbols_${{ matrix.arch }}.zip" --format=zip (Get-ChildItem -Name)
           Pop-Location
 
       - uses: actions/upload-artifact@v7
         with:
-          name: NppDOOM_x64
+          name: NppDOOM_${{ matrix.arch }}
           path: |
-            NppDOOM_plugin_x64.zip
-            NppDOOM_plugin_symbols_x64.zip
+            NppDOOM_plugin_${{ matrix.arch }}.zip
+            NppDOOM_plugin_symbols_${{ matrix.arch }}.zip
+
+  release:
+    name: Draft release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: NppDOOM_*
+          merge-multiple: true
 
       - name: Draft release
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $files = 'NppDOOM_plugin_x64.zip', 'NppDOOM_plugin_symbols_x64.zip'
+          $files = 'x64', 'x86', 'arm64' | ForEach-Object { "NppDOOM_plugin_$_.zip" }
+          $files += 'x64', 'x86', 'arm64' | ForEach-Object { "NppDOOM_plugin_symbols_$_.zip" }
           $sums = $files | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(), $_ }
           (@('SHA-256', '```') + $sums + '```') -join "`n" | Set-Content notes.md
-          gh release create $env:GITHUB_REF_NAME @files --draft --verify-tag --title $env:GITHUB_REF_NAME --notes-file notes.md
+          gh release create $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --draft --verify-tag --title $env:GITHUB_REF_NAME --notes-file notes.md

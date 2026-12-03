@@ -1,4 +1,4 @@
-# Installs the latest NppDOOM release into 64-bit Notepad++.
+# Installs the latest NppDOOM release into Notepad++, picking the build for its CPU.
 #   irm https://raw.githubusercontent.com/xorespesp/NppDOOM/main/install.ps1 | iex
 # A Notepad++ under Program Files needs administrator rights for the copy only.
 # Set `NPPDOOM_ZIP` to a local release zip to install that instead.
@@ -9,7 +9,7 @@
     $ProgressPreference = 'SilentlyContinue'    # Windows PowerShell downloads crawl with the progress bar
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    $releaseZip = 'https://github.com/xorespesp/NppDOOM/releases/latest/download/NppDOOM_plugin_x64.zip'
+    $releaseUrl = 'https://github.com/xorespesp/NppDOOM/releases/latest/download'
 
     # A running Notepad++ comes first, so a portable copy gets the plugin too.
     function Find-Notepad {
@@ -31,6 +31,15 @@
         [BitConverter]::ToUInt16($buffer, [BitConverter]::ToInt32($buffer, 0x3C) + 4)
     }
 
+    # Release zips are named after these.
+    function Get-Arch([int]$machine) {
+        switch ($machine) {
+            0x8664 { 'x64' }
+            0x14C  { 'x86' }
+            0xAA64 { 'arm64' }
+        }
+    }
+
     function Test-Writable([string]$dir) {
         try {
             $probe = Join-Path $dir ([Guid]::NewGuid())
@@ -47,7 +56,8 @@
         $exe = Find-Notepad
         if (-not $exe) { throw 'Notepad++ not found. Start it and run this again.' }
         $machine = Get-Machine $exe
-        if ($machine -ne 0x8664) { throw ('NppDOOM needs 64-bit Notepad++, and {0} is not. (machine 0x{1:X})' -f $exe, $machine) }
+        $arch = Get-Arch $machine
+        if (-not $arch) { throw ('{0} is built for a CPU NppDOOM has no build for. (machine 0x{1:X})' -f $exe, $machine) }
         $nppDir = Split-Path -Parent $exe
         $target = Join-Path $nppDir 'plugins\NppDOOM'
 
@@ -61,14 +71,16 @@
         try {
             $zip = $env:NPPDOOM_ZIP
             if (-not $zip) {
-                $zip = Join-Path $work 'NppDOOM_plugin_x64.zip'
-                Write-Host "Downloading $releaseZip"
-                Invoke-WebRequest -UseBasicParsing -Uri $releaseZip -OutFile $zip
+                $zipName = "NppDOOM_plugin_$arch.zip"
+                $zip = Join-Path $work $zipName
+                Write-Host "Downloading $releaseUrl/$zipName"
+                Invoke-WebRequest -UseBasicParsing -Uri "$releaseUrl/$zipName" -OutFile $zip
             }
             $files = Join-Path $work 'files'
             Expand-Archive -LiteralPath $zip -DestinationPath $files
             $dll = Join-Path $files 'NppDOOM.dll'
             if (-not (Test-Path -LiteralPath $dll)) { throw "$zip has no NppDOOM.dll at its root." }
+            if ((Get-Machine $dll) -ne $machine) { throw "$zip isn't the $arch build that $exe needs." }
 
             # Files are overwritten, never removed, as the plugin folder may hold the user's IWAD.
             $copy = '$ErrorActionPreference = ''Stop''; ' +
@@ -85,7 +97,7 @@
             }
 
             $version = (Get-Item -LiteralPath $dll).VersionInfo.ProductVersion
-            Write-Host "NppDOOM $version installed in $target" -ForegroundColor Green
+            Write-Host "NppDOOM $version ($arch) installed in $target" -ForegroundColor Green
             Write-Host 'Start Notepad++ and pick Plugins > NppDOOM > Run DOOM.'
         }
         finally {
