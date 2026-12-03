@@ -1,9 +1,26 @@
-// Configured by CMake, so the paths below are absolute.
-#include <winver.h>
+// Configured by CMake.
+#include <windows.h>
 #include "@CMAKE_CURRENT_SOURCE_DIR@/src/resource.h"
 #include "@CMAKE_CURRENT_BINARY_DIR@/nppdoom_version.h"
 
 IDR_BUILTIN_IWAD RCDATA "@BUILTIN_IWAD_ZIP@"
+
+IDD_ABOUT DIALOGEX 0, 0, 180, 165
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION
+CAPTION "About @TARGET_NAME@"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    GROUPBOX        "Info", -1, 8, 6, 164, 52
+    CTEXT           "Version @PROJECT_VERSION@", -1, 16, 20, 148, 10
+    CTEXT           "", IDC_ABOUT_BUILD, 16, 31, 148, 10
+    CTEXT           "Author: MJ Kim", -1, 16, 42, 148, 10
+    GROUPBOX        "License", -1, 8, 64, 164, 38
+    CTEXT           "GNU General Public License v3", -1, 16, 78, 148, 10
+    CONTROL         "<a>License files</a>", IDC_ABOUT_LICENSE, "SysLink", WS_TABSTOP, 16, 89, 148, 10
+    GROUPBOX        "Links", -1, 8, 108, 164, 27
+    CONTROL         "<a href=""@PROJECT_HOMEPAGE_URL@"">GitHub</a>", IDC_ABOUT_HOMEPAGE, "SysLink", WS_TABSTOP, 16, 121, 148, 10
+    DEFPUSHBUTTON   "Close", IDOK, 65, 143, 50, 14
+END
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION     NPPDOOM_VERSION_MAJOR, NPPDOOM_VERSION_MINOR, NPPDOOM_VERSION_PATCH, 0

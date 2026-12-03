@@ -76,7 +76,7 @@ target_compile_definitions(${TARGET_NAME}_miniz PUBLIC
 )
 target_compile_options(${TARGET_NAME}_miniz PRIVATE ${COMMON_COMPILE_OPTIONS})
 
-target_link_libraries(${TARGET_NAME} PRIVATE ${TARGET_NAME}_miniz)
+target_link_libraries(${TARGET_NAME} PRIVATE ${TARGET_NAME}_miniz comctl32)
 
 # MJDOOM.dll is loaded at run time, not linked.
 add_dependencies(${TARGET_NAME} ${ENGINE_DLL_TARGET_NAME})

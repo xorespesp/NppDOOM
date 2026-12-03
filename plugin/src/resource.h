@@ -1,3 +1,8 @@
 #pragma once
 
 #define IDR_BUILTIN_IWAD 101
+
+#define IDD_ABOUT 201
+#define IDC_ABOUT_HOMEPAGE 1001
+#define IDC_ABOUT_LICENSE 1002
+#define IDC_ABOUT_BUILD 1003

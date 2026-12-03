@@ -6,6 +6,7 @@
 #include "key_router.hh"
 #include "logger.hh"
 #include "npp_utils.hh"
+#include "resource.h"
 #include "utils.hh"
 
 #include <filesystem>
@@ -14,6 +15,7 @@
 #include <string>
 #include <utility>
 #include <Windows.h>
+#include <commctrl.h>
 #include <shellapi.h>
 
 #include "nppdoom_version.h"
@@ -30,6 +32,56 @@ namespace nppdoom
         std::filesystem::path get_plugin_folder()
         {
             return utils::get_current_module_image_path().parent_path();
+        }
+
+        void center_syslink(const HWND dialog, const int id) noexcept
+        {
+            const HWND link = ::GetDlgItem(dialog, id);
+            RECT room{};
+            ::GetWindowRect(link, &room);
+            ::MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&room), 2);
+            SIZE ideal{};
+            ::SendMessageW(link, LM_GETIDEALSIZE, static_cast<WPARAM>(room.right - room.left), reinterpret_cast<LPARAM>(&ideal));
+            const int x = room.left + (room.right - room.left - ideal.cx) / 2;
+            ::SetWindowPos(link, nullptr, x, room.top, ideal.cx, room.bottom - room.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
+        INT_PTR CALLBACK about_dialog_proc(const HWND dialog, const UINT msg, const WPARAM wparam, const LPARAM lparam) noexcept
+        {
+            switch (msg) {
+            case WM_INITDIALOG:
+                ::SetDlgItemTextW(dialog, IDC_ABOUT_BUILD, L"Build time: " __DATE__ L", " __TIME__);
+                center_syslink(dialog, IDC_ABOUT_HOMEPAGE);
+                center_syslink(dialog, IDC_ABOUT_LICENSE);
+                // Takes Notepad++'s dark mode. Versions without this message leave the dialog light.
+                // NOTE: `lparam` of `WM_INITDIALOG` is the Notepad++ window.
+                ::SendMessageW(reinterpret_cast<HWND>(lparam), NPPM_DARKMODESUBCLASSANDTHEME,
+                    static_cast<WPARAM>(NppDarkMode::dmfInit), reinterpret_cast<LPARAM>(dialog));
+                ::SetFocus(::GetDlgItem(dialog, IDOK));
+                return FALSE;    // focus set above
+            case WM_NOTIFY: {
+                const auto& link = *reinterpret_cast<const NMLINK*>(lparam);
+                if (link.hdr.code != NM_CLICK && link.hdr.code != NM_RETURN) { break; }
+                kGlobalExceptionGuard.invoke("about link", [&] {
+                    const std::wstring target = link.hdr.idFrom == IDC_ABOUT_LICENSE
+                        ? (get_plugin_folder() / L"licenses").wstring()
+                        : std::wstring(link.item.szUrl);
+                    if (reinterpret_cast<INT_PTR>(::ShellExecuteW(dialog, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+                        NPPDOOM_LOG_WARN(L"couldn't open {}", target);
+                    }
+                });
+                return TRUE;
+            }
+            case WM_COMMAND:
+                if (LOWORD(wparam) == IDOK || LOWORD(wparam) == IDCANCEL) {
+                    ::EndDialog(dialog, 0);
+                    return TRUE;
+                }
+                break;
+            default:
+                break;
+            }
+            return FALSE;
         }
 
     } // namespace
@@ -347,12 +399,12 @@ namespace nppdoom
     void plugin::command_about()
     {
         NPPDOOM_LOG_DEBUG("{} ENTER", __func__);
-        ::MessageBoxW(
-            nullptr,
-            NPPDOOM_NAME_WSTRING L" " NPPDOOM_VERSION_WSTRING L"\nBuild: " __DATE__ L", " __TIME__,
-            kPluginName.data(),
-            MB_OK
-        );
+        const INITCOMMONCONTROLSEX controls{ sizeof(INITCOMMONCONTROLSEX), ICC_LINK_CLASS };    // for the SysLink controls
+        ::InitCommonControlsEx(&controls);
+        if (::DialogBoxParamW(_dll_instance, MAKEINTRESOURCEW(IDD_ABOUT), _npp_data._nppHandle,
+                &about_dialog_proc, reinterpret_cast<LPARAM>(_npp_data._nppHandle)) == -1) {
+            NPPDOOM_LOG_WARN("DialogBoxParamW failed (last err = {})", ::GetLastError());
+        }
     }
 
     // exception_guard.hh
