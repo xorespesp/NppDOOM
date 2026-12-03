@@ -17,7 +17,7 @@ namespace nppdoom
     {
         static void on_present(void* userctx, const ::mj_frame_t* frame) noexcept
         {
-            static_cast<doom_session*>(userctx)->_render_ctx.Present(*frame);
+            static_cast<doom_session*>(userctx)->_render_ctx.present(*frame);
         }
 
         // Quit from the menu or a fatal error, called inside `MJ_Create` / `MJ_Tick`. (which then return 0)
@@ -75,11 +75,11 @@ namespace nppdoom
         // View
         //
         {
-            if (!_render_ctx.Attach(opts.view_hwnd, opts.buffer_id)) {
+            if (!_render_ctx.attach(opts.view_hwnd, opts.canvas_buffer_id)) {
                 NPPDOOM_LOG_WARN("SCI_REPLACETARGETMINIMAL unsupported, Notepad++ too old");
                 throw std::runtime_error{ "NppDOOM needs Notepad++ 8.4.8 or later." };
             }
-            NPPDOOM_LOG_DEBUG("ScintillaBuffID {:X}, ScintillaHwnd {}", opts.buffer_id, static_cast<const void*>(opts.view_hwnd));
+            NPPDOOM_LOG_DEBUG("canvas buffer {:X}, view {}", opts.canvas_buffer_id, static_cast<const void*>(opts.view_hwnd));
         }
 
         //
@@ -111,7 +111,6 @@ namespace nppdoom
             }
 
             _paused = false;
-            _render_ctx.ShowStatus();
         }
     }
 
@@ -123,7 +122,7 @@ namespace nppdoom
         _stopped = true;
         _paused = true;
         // A restore step that fails becomes the stop's error, and the stop still succeeds.
-        kExceptionGuard.invoke("stop", [this] { _render_ctx.Close(); });
+        kExceptionGuard.invoke("stop", [this] { _render_ctx.detach(); });
         return true;
     }
 
@@ -164,10 +163,7 @@ namespace nppdoom
         if (_paused) { return; }
         NPPDOOM_LOG_DEBUG("----- PAUSE DOOM!!");
         _paused = true;
-        if (_render_ctx.applied_mode == RenderMode::SurfaceDebug) {
-            _render_ctx.RestoreViewSettings();
-        }
-        _render_ctx.RestoreDoomViewSettings();
+        _render_ctx.pause();
     }
 
     void doom_session::resume()
@@ -175,25 +171,16 @@ namespace nppdoom
         if (!_paused || _stopped) { return; }
         NPPDOOM_LOG_DEBUG("----- RESUME DOOM!!");
         _paused = false;
-        if (_render_ctx.applied_mode == RenderMode::SurfaceDebug) {
-            _render_ctx.ApplyBlockViewSettings();
-        } else {
-            _render_ctx.ApplyModeSetup();
-        }
-        _render_ctx.ApplyDoomViewSettings();
-        _render_ctx.stats = {};
-        _render_ctx.render_stats.clear();       // numbers from before the pause
-        _render_ctx.last_frame_tp.reset();      // so the pause doesn't count as a frame interval
-        _render_ctx.ShowStatus();               // Notepad++ rewrote the field on the buffer switch
+        _render_ctx.resume();
     }
 
     //
     // Input
     //
 
-    bool doom_session::takes_keys() const
+    bool doom_session::is_focused() const
     {
-        if (_paused || ::GetFocus() != _render_ctx.editor.get_hwnd()) { return false; }
+        if (_paused || ::GetFocus() != _render_ctx.get_view_hwnd()) { return false; }
         // NOTE: Menus and window moves count as elsewhere. (they read keys while the focus stays on the view)
         return !utils::is_menu_active() && !utils::is_window_moving_or_sizing();
     }
@@ -207,12 +194,11 @@ namespace nppdoom
     // Rendering
     //
 
-    void doom_session::restyle()
+    void doom_session::reapply_view_settings()
     {
         // A paused DOOM sets the view up again on resume anyway.
         if (_paused) { return; }
-        _render_ctx.ReapplyAfterRestyle();
-        _render_ctx.ShowStatus();     // a language change writes the language name over it
+        _render_ctx.reapply_view_settings();
     }
 
 } // namespace

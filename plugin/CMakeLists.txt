@@ -30,6 +30,7 @@ target_sources(${TARGET_NAME} PRIVATE
     "src/logger.cc"
     "src/logger.hh"
     "src/npp_utils.hh"
+    "src/render_context.cc"
     "src/render_context.hh"
     "src/sci_control.hh"
     "src/utils.hh"

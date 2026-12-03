@@ -74,7 +74,7 @@ namespace nppdoom
             _routes[i] = route::notepad;    // a fresh press starts a new stroke
         }
 
-        const bool doom_focused = doom && doom->takes_keys();
+        const bool doom_focused = doom && doom->is_focused();
 
         if (released) {
             if (_routes[i] != route::doom) { return false; }
@@ -99,10 +99,10 @@ namespace nppdoom
         }
         // `.` / `,`: next / previous render mode, F12: surface debug view. (on the first keydown, not on autorepeat)
         switch (vk) {
-        case VK_OEM_PERIOD: if (!repeated) { doom->step_render_mode(1); } return true;
-        case VK_OEM_COMMA:  if (!repeated) { doom->step_render_mode(-1); } return true;
+        case VK_OEM_PERIOD: if (!repeated) { doom->cycle_render_mode(1); } return true;
+        case VK_OEM_COMMA:  if (!repeated) { doom->cycle_render_mode(-1); } return true;
         case VK_F12:        if (!repeated) { doom->toggle_surface_debug(); } return true;
-        default:            return npp_utils::sci::is_editing_key(vk);    // keys that would edit the frame document or move its caret go nowhere
+        default:            return npp_utils::sci::is_editing_key(vk);    // keys that would edit the canvas or move its caret go nowhere
         }
     }
 

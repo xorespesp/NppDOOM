@@ -147,7 +147,7 @@ void plugin::processNppNotification(const SCNotification& notify)
         );
 
         if (s_session) {
-            if (s_session->get_buffer_id() == curr_scintilla_buffer_id) {
+            if (s_session->get_canvas_buffer_id() == curr_scintilla_buffer_id) {
                 s_session->resume();
             } else {
                 s_key_router.drop_doom_strokes(*s_session);
@@ -171,7 +171,7 @@ void plugin::processNppNotification(const SCNotification& notify)
             , static_cast<const void*>(npp_hwnd)
         );
 
-        if (s_session && s_session->get_buffer_id() == curr_scintilla_buffer_id) {
+        if (s_session && s_session->get_canvas_buffer_id() == curr_scintilla_buffer_id) {
             plugin::COMMAND_StopDOOM();
         }
 
@@ -182,7 +182,7 @@ void plugin::processNppNotification(const SCNotification& notify)
     case NPPN_DARKMODECHANGED:
     {
         if (s_session) {
-            s_session->restyle();
+            s_session->reapply_view_settings();
         }
         break;
     }
@@ -272,7 +272,7 @@ void plugin::COMMAND_StartDOOM()
         s_session = std::make_unique<nppdoom::doom_session>(
             nppdoom::doom_session::options{
                 .view_hwnd = *currScintilla,
-                .buffer_id = currScintillaBufferID,
+                .canvas_buffer_id = currScintillaBufferID,
                 .engine_module_path = plugin_folder / "MJDOOM.dll",
                 .engine_config_dir = iwad_folders.config / "mjdoom",
             },
@@ -298,8 +298,8 @@ void plugin::COMMAND_StartDOOM()
                     plugin::COMMAND_StopDOOM();
                     return;
                 }
-                // Held keys go up as soon as DOOM stops taking keys. (their repeats mustn't reach a menu or another window)
-                if (!s_session->takes_keys()) {
+                // Held keys go up as soon as DOOM loses the focus. (their repeats mustn't reach a menu or another window)
+                if (!s_session->is_focused()) {
                     s_key_router.drop_doom_strokes(*s_session);
                 }
                 if (!s_session->tick()) {
