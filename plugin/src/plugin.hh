@@ -38,7 +38,7 @@ namespace nppdoom
                 // An address makes the timer ID unique on the window.
                 , frame_timer{ opts.npp_hwnd, reinterpret_cast<UINT_PTR>(&session), kFrameInterval, &plugin::_frame_timer_proc }
             {
-                if (!frame_timer) { throw std::runtime_error("NppDOOM couldn't start its frame timer."); }
+                if (!frame_timer) { throw std::runtime_error(NPPDOOM_NAME_STRING " couldn't start its frame timer."); }
             }
             doom_run(const doom_run&) = delete;
             doom_run& operator=(const doom_run&) = delete;

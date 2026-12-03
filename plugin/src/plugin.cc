@@ -24,7 +24,7 @@ namespace nppdoom
     {
         std::filesystem::path get_config_folder(const HWND npp)
         {
-            return npp_utils::get_plugins_config_dir(npp) / "NppDOOM";
+            return npp_utils::get_plugins_config_dir(npp) / NPPDOOM_NAME_WSTRING;
         }
 
         std::filesystem::path get_plugin_folder()
@@ -47,7 +47,7 @@ namespace nppdoom
         }
         if (self._unreported_error) {
             kGlobalExceptionGuard.invoke("menu command", [&self] {
-                const std::wstring text = L"NppDOOM failed.\n\n" + *self._unreported_error;
+                const std::wstring text = NPPDOOM_NAME_WSTRING L" failed.\n\n" + *self._unreported_error;
                 ::MessageBoxW(self._npp_data._nppHandle, text.c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
             });
             self._unreported_error.reset();
@@ -244,7 +244,7 @@ namespace nppdoom
         // NOTE: `ShellExecuteW` returns a value above 32 on success, not a module handle.
         if (ec || reinterpret_cast<INT_PTR>(::ShellExecuteW(npp, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
             NPPDOOM_LOG_WARN(L"couldn't open {}", folder.native());
-            ::MessageBoxW(npp, (L"NppDOOM couldn't open " + folder.wstring()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
+            ::MessageBoxW(npp, (NPPDOOM_NAME_WSTRING L" couldn't open " + folder.wstring()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
         }
     }
 
@@ -267,11 +267,11 @@ namespace nppdoom
         }
         catch (const std::exception& e) {
             NPPDOOM_LOG_WARN("IWAD setup failed: {}", e.what());
-            ::MessageBoxW(npp, L"NppDOOM couldn't prepare its IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
+            ::MessageBoxW(npp, NPPDOOM_NAME_WSTRING L" couldn't prepare its IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
             return;
         }
         if (!iwad) {
-            ::MessageBoxW(npp, L"NppDOOM couldn't unpack its built-in IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
+            ::MessageBoxW(npp, NPPDOOM_NAME_WSTRING L" couldn't unpack its built-in IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
             return;
         }
         NPPDOOM_LOG_INFO(L"IWAD = {}", iwad->get_name());
@@ -282,7 +282,7 @@ namespace nppdoom
         const uintptr_t canvas_buffer_id = static_cast<uintptr_t>(::SendMessageW(npp, NPPM_GETCURRENTBUFFERID, 0, 0));
 
         // Name the tab. `NPPM_SETUNTITLEDNAME` needs Notepad++ 8.6.8 or later.
-        if (!::SendMessageW(npp, NPPM_SETUNTITLEDNAME, static_cast<WPARAM>(canvas_buffer_id), reinterpret_cast<LPARAM>(L"NppDOOM"))) {
+        if (!::SendMessageW(npp, NPPM_SETUNTITLEDNAME, static_cast<WPARAM>(canvas_buffer_id), reinterpret_cast<LPARAM>(NPPDOOM_NAME_WSTRING))) {
             NPPDOOM_LOG_DEBUG("NPPM_SETUNTITLEDNAME failed, tab keeps its default name");
         }
 
@@ -347,7 +347,7 @@ namespace nppdoom
         NPPDOOM_LOG_DEBUG("{} ENTER", __func__);
         ::MessageBoxW(
             nullptr,
-            L"NppDOOM " NPPDOOM_VERSION_WSTRING L"\nBuild: " __DATE__ L", " __TIME__,
+            NPPDOOM_NAME_WSTRING L" " NPPDOOM_VERSION_WSTRING L"\nBuild: " __DATE__ L", " __TIME__,
             kPluginName.data(),
             MB_OK
         );

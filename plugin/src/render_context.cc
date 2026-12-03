@@ -28,8 +28,7 @@ namespace nppdoom
         using steady_clock = std::chrono::steady_clock;
         using millis = std::chrono::duration<double, std::milli>;
 
-        enum class render_mode
-        {
+        enum class render_mode {
             mono,           // plain glyphs in the editor text colour
             highlight,      // `mono` with entities coloured by kind
             true_color,     // glyphs in the picture colours, on black
@@ -668,6 +667,7 @@ namespace nppdoom
     // Styles and indicator settings of the current mode. Notepad++ clears styles on buffer switches and restyles.
     void render_context::impl::_apply_render_mode_styles()
     {
+        this->_update_dark_background();     // the theme may have changed since the last frame
         if (_applied_mode == render_mode::highlight) {
             this->_apply_highlight_styles();
         }
@@ -820,7 +820,7 @@ namespace nppdoom
     }
 
     // One fill per run of equal colour in a row.
-    // NOTE: Refill every frame, since replacing the text drops the boxes.
+    // NOTE: Clear and refill every frame, since replacing the text drops some boxes and leaves stale colours on the rest.
     void render_context::impl::_fill_backdrop()
     {
         _editor.set_indicator_current(_block_indicator_id);

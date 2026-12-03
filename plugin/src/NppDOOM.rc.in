@@ -18,11 +18,11 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription",  "NppDOOM plugin for Notepad++"
+            VALUE "FileDescription",  "@TARGET_NAME@ plugin for Notepad++"
             VALUE "FileVersion",      NPPDOOM_VERSION_STRING
-            VALUE "InternalName",     "NppDOOM"
-            VALUE "OriginalFilename", "NppDOOM.dll"
-            VALUE "ProductName",      "NppDOOM"
+            VALUE "InternalName",     "@TARGET_NAME@"
+            VALUE "OriginalFilename", "@TARGET_NAME@.dll"
+            VALUE "ProductName",      "@TARGET_NAME@"
             VALUE "ProductVersion",   NPPDOOM_VERSION_STRING
         END
     END

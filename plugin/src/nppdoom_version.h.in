@@ -1,6 +1,7 @@
 // NppDOOM name and version, filled in by CMake.
 #pragma once
 
+#define NPPDOOM_NAME_STRING      "@TARGET_NAME@"
 #define NPPDOOM_NAME_WSTRING     L"@TARGET_NAME@"
 
 #define NPPDOOM_VERSION_MAJOR    @PROJECT_VERSION_MAJOR@

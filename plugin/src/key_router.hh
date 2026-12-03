@@ -9,7 +9,7 @@ namespace nppdoom
     class doom_session;
 
     // Sends each key stroke (a press and its release) to Notepad++, DOOM, or nowhere.
-    // A release always goes where its press went, so Notepad++ never gets a release without its press.
+    // DOOM always gets the release of a key it got the press of, wherever the focus is by then.
     class key_router final
     {
     public:

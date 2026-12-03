@@ -7,6 +7,8 @@
 #include <system_error>
 #include <utility>
 
+#include "nppdoom_version.h"
+
 namespace nppdoom
 {
     //
@@ -78,7 +80,7 @@ namespace nppdoom
         {
             if (!_render_ctx.attach(opts.view_hwnd, opts.canvas_buffer_id)) {
                 NPPDOOM_LOG_WARN("SCI_REPLACETARGETMINIMAL unsupported, Notepad++ too old");
-                throw std::runtime_error{ "NppDOOM needs Notepad++ 8.4.8 or later." };
+                throw std::runtime_error{ NPPDOOM_NAME_STRING " needs Notepad++ 8.4.8 or later." };
             }
             NPPDOOM_LOG_DEBUG("canvas buffer {:X}, view {}", opts.canvas_buffer_id, static_cast<const void*>(opts.view_hwnd));
         }
@@ -108,7 +110,7 @@ namespace nppdoom
                 NPPDOOM_LOG_WARN("MJ_Create failed");
                 throw std::runtime_error{ _stop_error
                     ? "DOOM stopped with an error.\n\n" + utils::string::wide_to_ansi(*_stop_error)
-                    : "NppDOOM couldn't start its engine." };
+                    : NPPDOOM_NAME_STRING " couldn't start its engine." };
             }
 
             _paused = false;
