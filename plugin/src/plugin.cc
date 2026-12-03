@@ -152,10 +152,12 @@ namespace nppdoom
 
         _key_hook.reset();
         if (!_run) { return; }
+        
+        _run->session.detach_view(); // Notepad++ is about to destroy its views, maybe while a tick is still drawing into one.
         if (_run->session.try_stop()) {
             _run.reset();
         } else {
-            _run->session.request_stop();      // inside a tick the reset would unload the engine module under it
+            _run->session.request_stop();      // inside a tick or another stop, the reset would destroy the session under it
         }
     }
 
@@ -315,7 +317,7 @@ namespace nppdoom
     {
         if (!_run) { return; }
         doom_session& session = _run->session;
-        // Inside a tick the engine is still running, so the timer stops DOOM after the tick.
+        // Inside a tick or another stop, the session can't be destroyed yet, so the stop finishes after that one returns.
         if (!session.try_stop()) {
             session.request_stop();
             return;

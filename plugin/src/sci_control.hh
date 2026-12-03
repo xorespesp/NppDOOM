@@ -3,7 +3,6 @@
 #include "npp/Scintilla.h"
 
 #include <bit>
-#include <cassert>
 #include <span>
 #include <string>
 #include <string_view>
@@ -60,6 +59,7 @@ namespace nppdoom::npp_utils
             _direct_ptr = static_cast<::sptr_t>(::SendMessageW(hwnd, SCI_GETDIRECTPOINTER, 0, 0));
         }
 
+        // Calls after this do nothing and return 0.
         HWND detach() noexcept
         {
             _direct_fn = nullptr;
@@ -168,7 +168,7 @@ namespace nppdoom::npp_utils
     private:
         ::sptr_t _send(const unsigned int msg, const ::uptr_t wparam = 0, const ::sptr_t lparam = 0) const noexcept
         {
-            assert(this->is_attached() && "attach a Scintilla window first");
+            if (!_direct_fn) { return 0; }
             return _direct_fn(_direct_ptr, msg, wparam, lparam);
         }
 

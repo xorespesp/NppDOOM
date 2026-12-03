@@ -234,8 +234,10 @@ namespace nppdoom
         impl& operator=(const impl&) = delete;
 
         // View
-        bool attach(HWND view_hwnd, uintptr_t canvas_buffer_id);
-        void detach();
+        bool acquire(HWND view_hwnd, uintptr_t canvas_buffer_id);
+        void release();
+
+        void detach() { _editor.detach(); }
 
         void pause();
         void resume();
@@ -337,10 +339,10 @@ namespace nppdoom
 
     render_context::impl::~impl()
     {
-        kGlobalExceptionGuard.invoke("view restore", [this] { this->detach(); });
+        kGlobalExceptionGuard.invoke("view restore", [this] { this->release(); });
     }
 
-    bool render_context::impl::attach(const HWND view_hwnd, const uintptr_t canvas_buffer_id)
+    bool render_context::impl::acquire(const HWND view_hwnd, const uintptr_t canvas_buffer_id)
     {
         _canvas_buffer_id = canvas_buffer_id;
         _editor.attach(view_hwnd);
@@ -360,7 +362,7 @@ namespace nppdoom
         return true;
     }
 
-    void render_context::impl::detach()
+    void render_context::impl::release()
     {
         if (!_editor.is_attached()) { return; }
         _page_layout_cache.disable(_editor);
@@ -403,9 +405,11 @@ namespace nppdoom
 
     void render_context::impl::present(const ::mj_frame_t& frame) noexcept
     {
-        if (_editor.get_doc_pointer() != _canvas_document) { return; }   // another document is in the view
+        if (!this->is_canvas_visible()) { return; }   // another document is in the view, or the view was detached
+        // NOTE: Keep the handle, as the view can be detached mid-frame and `InvalidateRect(nullptr, ...)` repaints every window.
+        const HWND view = _editor.get_hwnd();
         const steady_clock::time_point begin_tp = steady_clock::now();
-        ::SendMessageW(_editor.get_hwnd(), WM_SETREDRAW, FALSE, 0);
+        ::SendMessageW(view, WM_SETREDRAW, FALSE, 0);
         // NOTE: Every change notification reaches Notepad++ and all plugins, and plugins may widen the mask, so mask everything during the write.
         const sci::modification_flags org_event_mask = _editor.get_mod_event_mask();
         _editor.set_mod_event_mask(sci::modification_flags::none);
@@ -430,9 +434,9 @@ namespace nppdoom
         _editor.set_read_only(true);
         _editor.set_mod_event_mask(org_event_mask);
         const steady_clock::time_point sci_tp = steady_clock::now();
-        ::SendMessageW(_editor.get_hwnd(), WM_SETREDRAW, TRUE, 0);
-        ::InvalidateRect(_editor.get_hwnd(), nullptr, FALSE);
-        ::UpdateWindow(_editor.get_hwnd()); // paint right away so its cost shows up in the stats
+        ::SendMessageW(view, WM_SETREDRAW, TRUE, 0);
+        ::InvalidateRect(view, nullptr, FALSE);
+        ::UpdateWindow(view); // paint right away so its cost shows up in the stats
         if (drawn) {
             kGlobalExceptionGuard.invoke("frame stats", [&] {
                 this->_accumulate_stats(begin_tp, setup_tp, converted_tp, sci_tp, steady_clock::now());
@@ -929,7 +933,8 @@ namespace nppdoom
     render_context::render_context(const HWND npp_hwnd) : _impl{ std::make_unique<impl>(npp_hwnd) } {}
     render_context::~render_context() = default;
 
-    bool render_context::attach(const HWND view_hwnd, const uintptr_t canvas_buffer_id) { return _impl->attach(view_hwnd, canvas_buffer_id); }
+    bool render_context::acquire(const HWND view_hwnd, const uintptr_t canvas_buffer_id) { return _impl->acquire(view_hwnd, canvas_buffer_id); }
+    void render_context::release() { _impl->release(); }
     void render_context::detach() { _impl->detach(); }
     void render_context::pause() { _impl->pause(); }
     void render_context::resume() { _impl->resume(); }

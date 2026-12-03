@@ -21,7 +21,12 @@ namespace nppdoom
         //
 
         // Takes the new canvas over in `view_hwnd`. `false` when its Scintilla can't write frames.
-        bool attach(HWND view_hwnd, uintptr_t canvas_buffer_id);
+        bool acquire(HWND view_hwnd, uintptr_t canvas_buffer_id);
+
+        // Returns the view to normal editing.
+        void release();
+
+        // Stops using the view without restoring it, for when Notepad++ is closing its windows.
         void detach();
 
         // Gives the view its editor settings back until `resume`.

@@ -41,8 +41,11 @@ namespace nppdoom
         doom_session& operator=(const doom_session&) = delete;
 
         // Stops DOOM and returns the view to normal editing. The engine unloads when the session is destroyed.
-        // Does nothing and returns `false` inside a tick.
+        // Does nothing and returns `false` inside a tick or another stop.
         [[nodiscard]] bool try_stop() noexcept;
+
+        // Stops using the view without restoring it, for when Notepad++ is closing its windows.
+        void detach_view() noexcept { _render_ctx.detach(); }
 
         // Asks for a stop outside the tick. `tick` returns `false` from then on, and the first reason becomes the stop's error.
         void request_stop(std::wstring reason = {}) noexcept;
@@ -89,6 +92,7 @@ namespace nppdoom
     private:
         std::atomic_bool _paused{ true }; // no engine ticks
         bool _in_tick{ false };           // the engine is on the stack
+        bool _releasing{ false };         // `try_stop` is restoring the view
         bool _stop_requested{ false };
         bool _stopped{ false };
 

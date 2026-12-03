@@ -11,6 +11,20 @@
 
 namespace nppdoom
 {
+    namespace
+    {
+        // Sets `flag` while it lives.
+        struct flag_guard final {
+            explicit flag_guard(bool& flag) noexcept : _flag{ flag } { _flag = true; }
+            ~flag_guard() { _flag = false; }
+            flag_guard(const flag_guard&) = delete;
+            flag_guard& operator=(const flag_guard&) = delete;
+        private:
+            bool& _flag;
+        };
+
+    } // namespace
+
     //
     // Engine host callbacks
     //
@@ -78,7 +92,7 @@ namespace nppdoom
         // View
         //
         {
-            if (!_render_ctx.attach(opts.view_hwnd, opts.canvas_buffer_id)) {
+            if (!_render_ctx.acquire(opts.view_hwnd, opts.canvas_buffer_id)) {
                 NPPDOOM_LOG_WARN("SCI_REPLACETARGETMINIMAL unsupported, Notepad++ too old");
                 throw std::runtime_error{ NPPDOOM_NAME_STRING " needs Notepad++ 8.4.8 or later." };
             }
@@ -119,13 +133,15 @@ namespace nppdoom
 
     bool doom_session::try_stop() noexcept
     {
-        // NOTE: Never inside a tick. The session may be destroyed right after, unloading the engine under its frame.
-        if (_in_tick) { return false; }
+        // NOTE: Fails inside a tick or another stop. Another plugin's message loop can call back in here during either one,
+        // and the caller would then destroy the session while that tick or stop is still running.
+        if (_in_tick || _releasing) { return false; }
         if (_stopped) { return true; }
         _stopped = true;
         _paused = true;
         // A restore step that fails becomes the stop's error, and the stop still succeeds.
-        kGlobalExceptionGuard.invoke("stop", [this] { _render_ctx.detach(); });
+        const flag_guard releasing_guard{ _releasing };
+        kGlobalExceptionGuard.invoke("stop", [this] { _render_ctx.release(); });
         return true;
     }
 
@@ -146,14 +162,6 @@ namespace nppdoom
         // A message loop pumped during the frame can call back in here.
         if (_paused || _in_tick) { return !_stop_requested; }
 
-        struct flag_guard final {
-            explicit flag_guard(bool& flag) noexcept : _flag{ flag } { _flag = true; }
-            ~flag_guard() { _flag = false; }
-            flag_guard(const flag_guard&) = delete;
-            flag_guard& operator=(const flag_guard&) = delete;
-        private:
-            bool& _flag;
-        };
         const flag_guard in_tick_guard{ _in_tick };
 
         // The engine callbacks catch their own exceptions, so nothing throws out of here.
