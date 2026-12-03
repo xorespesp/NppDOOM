@@ -5,17 +5,17 @@
 #include <string_view>
 #include <utility>
 
-#define _CALL_LOGGER(LEVEL, ...) \
+#define NPPDOOM_CALL_LOGGER(LEVEL, ...) \
         (::utils::simple_logger::enabled(LEVEL) \
             ? ::utils::simple_logger::instance().log(std::source_location::current(), LEVEL, __VA_ARGS__) \
             : void())
 
-#define LOG_TRACE(...)    _CALL_LOGGER(::utils::simple_logger::level::trace, __VA_ARGS__)
-#define LOG_DEBUG(...)    _CALL_LOGGER(::utils::simple_logger::level::debug, __VA_ARGS__)
-#define LOG_INFO(...)     _CALL_LOGGER(::utils::simple_logger::level::info, __VA_ARGS__)
-#define LOG_WARN(...)     _CALL_LOGGER(::utils::simple_logger::level::warn, __VA_ARGS__)
-#define LOG_ERROR(...)    _CALL_LOGGER(::utils::simple_logger::level::err, __VA_ARGS__)
-#define LOG_CRITICAL(...) _CALL_LOGGER(::utils::simple_logger::level::critical, __VA_ARGS__)
+#define NPPDOOM_LOG_TRACE(...)    NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::trace, __VA_ARGS__)
+#define NPPDOOM_LOG_DEBUG(...)    NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::debug, __VA_ARGS__)
+#define NPPDOOM_LOG_INFO(...)     NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::info, __VA_ARGS__)
+#define NPPDOOM_LOG_WARN(...)     NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::warn, __VA_ARGS__)
+#define NPPDOOM_LOG_ERROR(...)    NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::err, __VA_ARGS__)
+#define NPPDOOM_LOG_CRITICAL(...) NPPDOOM_CALL_LOGGER(::utils::simple_logger::level::critical, __VA_ARGS__)
 
 namespace utils
 {
@@ -50,24 +50,24 @@ namespace utils
 
         static constexpr bool enabled(const level lv) noexcept { return lv >= min_level; }
 
-        template <typename... _Args>
+        template <typename... Args>
         void log(
             const std::source_location& src_loc,
             const level lv,
-            const std::format_string<_Args...> fmt,
-            _Args&&... args)
+            const std::format_string<Args...> fmt,
+            Args&&... args)
         {
-            this->write(src_loc, lv, std::format(fmt, std::forward<_Args>(args)...));
+            this->write(src_loc, lv, std::format(fmt, std::forward<Args>(args)...));
         }
 
-        template <typename... _Args>
+        template <typename... Args>
         void log(
             const std::source_location& src_loc,
             const level lv,
-            const std::wformat_string<_Args...> fmt,
-            _Args&&... args)
+            const std::wformat_string<Args...> fmt,
+            Args&&... args)
         {
-            this->write(src_loc, lv, std::format(fmt, std::forward<_Args>(args)...));
+            this->write(src_loc, lv, std::format(fmt, std::forward<Args>(args)...));
         }
 
     private:

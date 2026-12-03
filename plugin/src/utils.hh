@@ -91,7 +91,7 @@ namespace utils
 
     public:
         handler_type handler{ [](const std::string_view where, const std::string_view what) noexcept {
-            try { LOG_ERROR("exception in {}: {}", where, what); } catch (...) {}
+            try { NPPDOOM_LOG_ERROR("exception in {}: {}", where, what); } catch (...) {}
         } };
     };
 
@@ -104,7 +104,7 @@ namespace utils
             std::bit_cast<LPCWSTR>(&get_current_module_handle),
             &hmod))
         {
-            LOG_WARN("GetModuleHandleExW failed (last err = {})", ::GetLastError());
+            NPPDOOM_LOG_WARN("GetModuleHandleExW failed (last err = {})", ::GetLastError());
             return nullptr;
         }
 
@@ -115,7 +115,7 @@ namespace utils
     {
         std::array<wchar_t, MAX_PATH> buff{};
         if (!::GetModuleFileNameW(get_current_module_handle(), &buff[0], static_cast<DWORD>(buff.size()))) {
-            LOG_CRITICAL("GetModuleFileNameW failed (last err = {})", ::GetLastError());
+            NPPDOOM_LOG_CRITICAL("GetModuleFileNameW failed (last err = {})", ::GetLastError());
             throw std::runtime_error{ "GetModuleFileNameW failed" };
         }
 

@@ -94,7 +94,7 @@ namespace
     {
         static const int id = [] {
             const std::optional<int> allocated = npp_utils::allocate_indicator_ids(PluginImpl::instance().getNppData()._nppHandle, 1);
-            LOG_DEBUG("block indicator = {} (allocated {})", allocated.value_or(kFallbackIndicator), allocated.has_value());
+            NPPDOOM_LOG_DEBUG("block indicator = {} (allocated {})", allocated.value_or(kFallbackIndicator), allocated.has_value());
             return allocated.value_or(kFallbackIndicator);
         }();
         return id;
@@ -318,7 +318,7 @@ namespace
             prev_cell_values.assign(static_cast<size_t>(rows) * cols, 0);
             ReplaceWholeDocument();
 
-            LOG_DEBUG("text grid {} x {} (cell {:.2f} x {:.0f} px, zoom {}, view {} x {}, dark {:d})"
+            NPPDOOM_LOG_DEBUG("text grid {} x {} (cell {:.2f} x {:.0f} px, zoom {}, view {} x {}, dark {:d})"
                 , cols, rows, cell_w, cell_h, key.zoom, key.client_w, key.client_h, dark_background);
         }
 
@@ -339,7 +339,7 @@ namespace
             editor.indic_set_outline_alpha(block_indicator_id, sci::alpha::opaque);
             editor.indic_set_under(block_indicator_id, false);
             block_view_applied = true;
-            LOG_DEBUG("block view settings applied (indicator {}, layout cache {} -> {})"
+            NPPDOOM_LOG_DEBUG("block view settings applied (indicator {}, layout cache {} -> {})"
                 , block_indicator_id, static_cast<int>(saved_layout_cache), static_cast<int>(editor.get_layout_cache()));
         }
 
@@ -349,7 +349,7 @@ namespace
             if (!block_view_applied) { return; }
             editor.set_layout_cache(saved_layout_cache);
             block_view_applied = false;
-            LOG_DEBUG("block view settings restored");
+            NPPDOOM_LOG_DEBUG("block view settings restored");
         }
 
         // Defines a style per look on the editor's font, coloured for the current theme.
@@ -532,7 +532,7 @@ namespace
             }
             ApplyModeSetup();
             stats = {};
-            LOG_DEBUG("----- RENDER MODE: {}", RenderModeName(mode));
+            NPPDOOM_LOG_DEBUG("----- RENDER MODE: {}", RenderModeName(mode));
         }
 
         void StepRenderMode(const int step)
@@ -567,8 +567,8 @@ namespace
         {
             plugin_image_path = utils::get_current_module_image_path();
             resource_dir_path = plugin_image_path.parent_path();
-            LOG_DEBUG(L"plugin_image_path = {}", plugin_image_path.native());
-            LOG_DEBUG(L"resource_dir_path = {}", resource_dir_path.native());
+            NPPDOOM_LOG_DEBUG(L"plugin_image_path = {}", plugin_image_path.native());
+            NPPDOOM_LOG_DEBUG(L"resource_dir_path = {}", resource_dir_path.native());
 
             hDoomMod = utils::load_library(resource_dir_path / "MJDOOM.dll");
             const auto getApiVersion = std::bit_cast<mj_get_api_version_fn>(::GetProcAddress(hDoomMod.get(), "MJ_GetApiVersion"));
@@ -578,7 +578,7 @@ namespace
                 fnTick = std::bit_cast<mj_tick_fn>(::GetProcAddress(hDoomMod.get(), "MJ_Tick"));
                 fnPostKey = std::bit_cast<mj_post_key_fn>(::GetProcAddress(hDoomMod.get(), "MJ_PostKey"));
             }
-            LOG_DEBUG("hDoomMod = {}, MJDOOM API {} (expected {})", static_cast<const void*>(hDoomMod.get()), apiVersion, MJ_API_VERSION);
+            NPPDOOM_LOG_DEBUG("hDoomMod = {}, MJDOOM API {} (expected {})", static_cast<const void*>(hDoomMod.get()), apiVersion, MJ_API_VERSION);
         }
 
         RenderContext(const RenderContext&) = delete;
@@ -661,7 +661,7 @@ public:
         auto& render_ctx = *static_cast<RenderContext*>(userctx);
         kExceptionGuard.invoke("engine exit", [&] {
             const std::wstring text = message ? utils::string::utf8_to_wide(message) : L"";
-            LOG_INFO(L"----- ENGINE EXIT ({}) {}", code, text);
+            NPPDOOM_LOG_INFO(L"----- ENGINE EXIT ({}) {}", code, text);
             if (code != 0) {
                 render_ctx.engine_error = text;    // waits until `COMMAND_StopDOOM` can show it
             }
@@ -673,9 +673,9 @@ public:
         kExceptionGuard.invoke("engine log", [&] {
             const std::wstring text = utils::string::utf8_to_wide(line);
             if (level == MJ_LOG_ERROR) {
-                LOG_WARN(L"[MJDOOM] {}", text);
+                NPPDOOM_LOG_WARN(L"[MJDOOM] {}", text);
             } else {
-                LOG_INFO(L"[MJDOOM] {}", text);
+                NPPDOOM_LOG_INFO(L"[MJDOOM] {}", text);
             }
         });
     }
@@ -861,7 +861,7 @@ private:
         const double fps = (st.intervals > 0) ? st.intervals / std::chrono::duration<double>(st.interval_dur).count() : 0.0;
         render_ctx.render_stats = std::format(L"{}x{} {:.0f} fps (conv {:.1f} sci {:.1f} draw {:.1f} ms)"
             , render_ctx.cols, render_ctx.rows, fps, st.convert_dur.count() / n, st.sci_dur.count() / n, st.paint_dur.count() / n);
-        LOG_DEBUG("[{}] {}x{} | {:.1f} fps | convert {:.2f} ms | scintilla {:.2f} ms (calls {}, runs {}) | paint {:.2f} ms"
+        NPPDOOM_LOG_DEBUG("[{}] {}x{} | {:.1f} fps | convert {:.2f} ms | scintilla {:.2f} ms (calls {}, runs {}) | paint {:.2f} ms"
             , RenderModeName(render_ctx.applied_mode)
             , render_ctx.cols, render_ctx.rows
             , fps
@@ -1052,7 +1052,7 @@ try
 
         if (bHandled)
         {
-            LOG_TRACE("{}() : HANDLE {} (vkCode 0x{:X}, extKey {:d}, rptCnt {})"
+            NPPDOOM_LOG_TRACE("{}() : HANDLE {} (vkCode 0x{:X}, extKey {:d}, rptCnt {})"
                 , __func__
                 , (isKeyReleased) ? "KEYUP" : "KEYDOWN"
                 , vkCode
@@ -1082,7 +1082,7 @@ void PluginImpl::onPluginModuleDetach()
 
 void PluginImpl::pluginInit()
 {
-    LOG_DEBUG("{} ENTER", __func__);
+    NPPDOOM_LOG_DEBUG("{} ENTER", __func__);
 
     _registerPluginCommand(0, L"Run DOOM", &GuardedCommand<COMMAND_StartDOOM>, false, nullptr);
     _registerPluginCommand(1, L"Open IWAD Folder...", &GuardedCommand<COMMAND_OpenIWADFolder>, false, nullptr);
@@ -1092,13 +1092,13 @@ void PluginImpl::pluginInit()
     // After the menu, which stays even without the hook. (DOOM then gets no keys)
     s_key_hook.reset(::SetWindowsHookExW(WH_KEYBOARD, _KeyHookProc, _hInstDLL, ::GetCurrentThreadId()));
     if (!s_key_hook) {
-        LOG_WARN("SetWindowsHookExW failed (last err = {})", ::GetLastError());
+        NPPDOOM_LOG_WARN("SetWindowsHookExW failed (last err = {})", ::GetLastError());
     }
 }
 
 void PluginImpl::pluginCleanUp()
 {
-    LOG_DEBUG("{} ENTER", __func__);
+    NPPDOOM_LOG_DEBUG("{} ENTER", __func__);
 
     s_key_hook.reset();
     if (s_render_ctx && s_render_ctx->ticking) {
@@ -1128,7 +1128,7 @@ void PluginImpl::processNppNotification(const SCNotification& notify)
         const HWND npp_hwnd = static_cast<HWND>(notify.nmhdr.hwndFrom);
         const uintptr_t curr_scintilla_buffer_id = static_cast<uintptr_t>(notify.nmhdr.idFrom);
 
-        LOG_DEBUG("\tNPPN_BUFFERACTIVATED (BufferID {:X}, NppHwnd {})"
+        NPPDOOM_LOG_DEBUG("\tNPPN_BUFFERACTIVATED (BufferID {:X}, NppHwnd {})"
             , curr_scintilla_buffer_id
             , static_cast<const void*>(npp_hwnd)
         );
@@ -1140,7 +1140,7 @@ void PluginImpl::processNppNotification(const SCNotification& notify)
 
             if (was_paused != now_paused)
             {
-                LOG_DEBUG("----- {} DOOM!!", now_paused ? "PAUSE" : "RESUME");
+                NPPDOOM_LOG_DEBUG("----- {} DOOM!!", now_paused ? "PAUSE" : "RESUME");
                 s_render_ctx->paused = now_paused;
 
                 if (s_render_ctx->applied_mode == RenderMode::SurfaceDebug) {
@@ -1177,7 +1177,7 @@ void PluginImpl::processNppNotification(const SCNotification& notify)
         const HWND npp_hwnd = static_cast<HWND>(notify.nmhdr.hwndFrom);
         const uintptr_t curr_scintilla_buffer_id = static_cast<uintptr_t>(notify.nmhdr.idFrom);
 
-        LOG_DEBUG("\tNPPN_FILECLOSED (BufferID {:X}, NppHwnd {})"
+        NPPDOOM_LOG_DEBUG("\tNPPN_FILECLOSED (BufferID {:X}, NppHwnd {})"
             , curr_scintilla_buffer_id
             , static_cast<const void*>(npp_hwnd)
         );
@@ -1202,12 +1202,12 @@ void PluginImpl::processNppNotification(const SCNotification& notify)
     }
     case SCN_CHARADDED:
     {
-        LOG_TRACE("SCN_CHARADDED: ch 0x{:X}", notify.ch);
+        NPPDOOM_LOG_TRACE("SCN_CHARADDED: ch 0x{:X}", notify.ch);
         break;
     }
     case SCN_KEY:
     {
-        LOG_TRACE("SCN_KEY: ch 0x{:X}", notify.ch);
+        NPPDOOM_LOG_TRACE("SCN_KEY: ch 0x{:X}", notify.ch);
         break;
     }
     default: break;
@@ -1227,7 +1227,7 @@ void PluginImpl::COMMAND_OpenIWADFolder()
     std::filesystem::create_directories(folder, ec);
     // NOTE: `ShellExecuteW` returns a value above 32 on success, not a module handle.
     if (ec || reinterpret_cast<INT_PTR>(::ShellExecuteW(npp, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-        LOG_WARN(L"couldn't open {}", folder.native());
+        NPPDOOM_LOG_WARN(L"couldn't open {}", folder.native());
         ::MessageBoxW(npp, (L"NppDOOM couldn't open " + folder.wstring()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
     }
 }
@@ -1236,7 +1236,7 @@ void PluginImpl::COMMAND_StartDOOM()
 {
     if (s_render_ctx) { return; }
 
-    LOG_INFO("----- START DOOM!!");
+    NPPDOOM_LOG_INFO("----- START DOOM!!");
 
     const auto& nppData = PluginImpl::instance().getNppData();
 
@@ -1249,12 +1249,12 @@ void PluginImpl::COMMAND_StartDOOM()
     // Renames the tab, which works only for untitled buffers.
     // (`NPPM_SETUNTITLEDNAME` needs Notepad++ 8.6.8 or later)
     if (!::SendMessageW(nppData._nppHandle, NPPM_SETUNTITLEDNAME, (WPARAM)currScintillaBufferID, (LPARAM)L"NppDOOM")) {
-        LOG_DEBUG("NPPM_SETUNTITLEDNAME failed, tab keeps its default name");
+        NPPDOOM_LOG_DEBUG("NPPM_SETUNTITLEDNAME failed, tab keeps its default name");
     }
 
     const std::optional<HWND> currScintilla = npp_utils::get_current_scintilla_hwnd(nppData);
     if (!currScintilla) {
-        LOG_WARN("NPPM_GETCURRENTSCINTILLA failed");
+        NPPDOOM_LOG_WARN("NPPM_GETCURRENTSCINTILLA failed");
         return;
     }
     const HWND currScintillaHwnd = *currScintilla;
@@ -1272,7 +1272,7 @@ void PluginImpl::COMMAND_StartDOOM()
     // NOTE: Checked with a one-space write into the new document.
     s_render_ctx->editor.target_whole_document();
     if (s_render_ctx->editor.replace_target_minimal(" ") != 1) {
-        LOG_WARN("SCI_REPLACETARGETMINIMAL unsupported, Notepad++ too old");
+        NPPDOOM_LOG_WARN("SCI_REPLACETARGETMINIMAL unsupported, Notepad++ too old");
         ::MessageBoxW(nppData._nppHandle, L"NppDOOM needs Notepad++ 8.4.8 or later.", kPluginName.data(), MB_OK | MB_ICONWARNING);
         PluginImpl::COMMAND_StopDOOM();
         return;
@@ -1281,7 +1281,7 @@ void PluginImpl::COMMAND_StartDOOM()
     s_render_ctx->EnsureGrid(); // fits the grid to the view and writes a blank frame
     s_render_ctx->ApplyDoomViewSettings();
 
-    LOG_DEBUG("ScintillaBuffID {:X}, ScintillaHwnd {}"
+    NPPDOOM_LOG_DEBUG("ScintillaBuffID {:X}, ScintillaHwnd {}"
         , s_render_ctx->active_scintilla_buffer_id
         , static_cast<const void*>(s_render_ctx->editor.get_hwnd())
     );
@@ -1292,7 +1292,7 @@ void PluginImpl::COMMAND_StartDOOM()
         const std::filesystem::path engine_folder = iwad_folders.config / "mjdoom";
         // The engine makes only the last folder of its path. (failing here only loses settings and saves)
         if (std::error_code ec; !std::filesystem::create_directories(engine_folder, ec) && ec) {
-            LOG_WARN(L"couldn't make {}", engine_folder.native());
+            NPPDOOM_LOG_WARN(L"couldn't make {}", engine_folder.native());
         }
         // Caught here for a clearer message than the menu command guard's. (a path that isn't valid UTF-16, or no memory for the built-in IWAD)
         std::u8string config_dir;
@@ -1301,7 +1301,7 @@ void PluginImpl::COMMAND_StartDOOM()
             config_dir = engine_folder.u8string();
         }
         catch (const std::exception& e) {
-            LOG_WARN("IWAD or config folder setup failed: {}", e.what());
+            NPPDOOM_LOG_WARN("IWAD or config folder setup failed: {}", e.what());
             ::MessageBoxW(nppData._nppHandle, L"NppDOOM couldn't prepare its IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
             PluginImpl::COMMAND_StopDOOM();
             return;
@@ -1311,7 +1311,7 @@ void PluginImpl::COMMAND_StartDOOM()
             PluginImpl::COMMAND_StopDOOM();
             return;
         }
-        LOG_INFO(L"IWAD = {}", ctx.iwad->Name());
+        NPPDOOM_LOG_INFO(L"IWAD = {}", ctx.iwad->Name());
 
         mj_host_t host{};
         host.user = &ctx;
@@ -1324,7 +1324,7 @@ void PluginImpl::COMMAND_StartDOOM()
         options.enable_gbuffer = 1;
 
         if (!ctx.fnCreate || !ctx.fnCreate(&host, &options)) {
-            LOG_WARN("MJ_Create failed");
+            NPPDOOM_LOG_WARN("MJ_Create failed");
             PluginImpl::COMMAND_StopDOOM();
             return;
         }
@@ -1372,7 +1372,7 @@ void PluginImpl::COMMAND_StopDOOM()
         s_render_ctx->stop_requested = true;
         return;
     }
-    LOG_INFO("----- STOP DOOM!!");
+    NPPDOOM_LOG_INFO("----- STOP DOOM!!");
     auto& pluginInst = PluginImpl::instance();
     s_render_ctx->paused = true;
     ::KillTimer(pluginInst.getNppData()._nppHandle, reinterpret_cast<UINT_PTR>(&pluginInst));
@@ -1404,7 +1404,7 @@ void PluginImpl::COMMAND_ResumeDOOM()
 
 void PluginImpl::COMMAND_About()
 {
-    LOG_DEBUG("{} ENTER", __func__);
+    NPPDOOM_LOG_DEBUG("{} ENTER", __func__);
     ::MessageBoxW(
         NULL,
         L"NppDOOM " NPPDOOM_VERSION_WSTRING L"\nBuild: " __DATE__ L", " __TIME__,
@@ -1415,7 +1415,7 @@ void PluginImpl::COMMAND_About()
 
 void PluginImpl::OnCaughtException(const std::string_view where, const std::string_view what) noexcept
 {
-    try { LOG_ERROR("exception in {}: {}", where, what); } catch (...) {}
+    try { NPPDOOM_LOG_ERROR("exception in {}: {}", where, what); } catch (...) {}
     if (s_render_ctx) { s_render_ctx->stop_requested = true; }
     try {
         std::wstring reason = std::format(L"Plugin error in {}: {}", utils::string::ansi_to_wide(where), utils::string::ansi_to_wide(what));
