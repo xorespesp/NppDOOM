@@ -46,8 +46,8 @@ namespace ascii_raster
     {
         std::span<const uint16_t> surface;
         std::span<const uint8_t> light, facing;
-        std::span<const mj_thing_t> things;
-        std::span<const mj_line_t> lines;
+        std::span<const ::mj_thing_t> things;
+        std::span<const ::mj_line_t> lines;
         int width{ MJ_FRAME_WIDTH }, height{ MJ_FRAME_HEIGHT };
 
         uint16_t Surface(const int x, const int y) const noexcept { return surface[Offset(x, y)]; }
@@ -64,12 +64,12 @@ namespace ascii_raster
     }
 
     // The frame's pixels, 0x00RRGGBB (BGRA in memory).
-    inline std::span<const uint32_t> FrameRgbPixels(const mj_frame_t& frame)
+    inline std::span<const uint32_t> FrameRgbPixels(const ::mj_frame_t& frame)
     {
         return SpanFromNullable(frame.rgb, frame.width * frame.height);
     }
 
-    inline GBufferView FrameGBuffer(const mj_frame_t& frame)
+    inline GBufferView FrameGBuffer(const ::mj_frame_t& frame)
     {
         const int pixels = frame.width * frame.height;
         return {
@@ -373,7 +373,7 @@ namespace ascii_raster
     }
 
     // Pickups go by sprite, everything else by its current flags. (`P_TouchSpecialThing` tells pickups apart by sprite)
-    inline Look ThingLook(const mj_thing_t& thing)
+    inline Look ThingLook(const ::mj_thing_t& thing)
     {
         using namespace doom;
         if (thing.flags & MF_MISSILE) { return Look::Projectile; }
@@ -424,7 +424,7 @@ namespace ascii_raster
         }
     }
 
-    inline Look LineLook(const mj_line_t& line)
+    inline Look LineLook(const ::mj_line_t& line)
     {
         if (line.special == 0) { return Look::Wall; }
         if (doom::IsExitSpecial(line.special)) { return Look::Exit; }

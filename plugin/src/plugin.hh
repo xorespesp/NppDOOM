@@ -8,7 +8,7 @@
 #include <string_view>
 
 
-class PluginImpl final {
+class plugin final {
 public:
     static constexpr std::wstring_view kPluginName{ L"NppDOOM" }; // [STEP 1] Here define your plugin name
     static constexpr int kNumOfCommands{ 4 }; // [STEP 2] Here define the number of your plugin commands
@@ -17,14 +17,17 @@ private:
     HINSTANCE _hInstDLL{};
     NppData _nppData{}; // The plugin data that Notepad++ needs
     std::array<FuncItem, kNumOfCommands> _pluginFuncItems{}; // The data of Notepad++ that you can use in your plugin commands
+    utils::unique_hook _keyHook;
 
 private:
-    PluginImpl() = default;
-    ~PluginImpl() = default;
+    plugin() = default;
+    ~plugin() = default;
+    plugin(const plugin&) = delete;
+    plugin& operator=(const plugin&) = delete;
 
 public:
-    static PluginImpl& instance() noexcept {
-        static PluginImpl inst_{};
+    static plugin& instance() noexcept {
+        static plugin inst_{};
         return inst_;
     }
 
@@ -98,6 +101,10 @@ private:
         return true;
     }
 
+    // `WH_KEYBOARD` hook procedure on the Notepad++ UI thread. (not the global `WH_KEYBOARD_LL`)
+    // https://learn.microsoft.com/ko-kr/windows/win32/winmsg/keyboardproc
+    static LRESULT CALLBACK _keyHookProc(int nCode, WPARAM wParam, LPARAM lParam) noexcept;
+
     //----------------------------------------------//
     //-- STEP 4. DEFINE YOUR ASSOCIATED FUNCTIONS --//
     //----------------------------------------------//
@@ -116,4 +123,4 @@ public:
 }; // class
 
 // Guards every entry point that Notepad++, Windows or the engine calls through C.
-inline constexpr utils::exception_guard kExceptionGuard{ &PluginImpl::OnCaughtException };
+inline constexpr utils::exception_guard kExceptionGuard{ &plugin::OnCaughtException };

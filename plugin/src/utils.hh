@@ -12,6 +12,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -48,6 +49,21 @@ namespace utils
             if (sz > 0) {
                 s.resize(static_cast<size_t>(sz));
                 ::MultiByteToWideChar(CP_ACP, 0, ansi.data(), length, s.data(), sz);
+            }
+
+            return s;
+        }
+
+        // UTF-16 to the ANSI code page, characters it lacks becoming its default character.
+        static inline std::string wide_to_ansi(const std::wstring_view wide)
+        {
+            std::string s;
+            const int length = static_cast<int>(wide.size());
+
+            const int sz = ::WideCharToMultiByte(CP_ACP, 0, wide.data(), length, nullptr, 0, nullptr, nullptr);
+            if (sz > 0) {
+                s.resize(static_cast<size_t>(sz));
+                ::WideCharToMultiByte(CP_ACP, 0, wide.data(), length, s.data(), sz, nullptr, nullptr);
             }
 
             return s;
@@ -120,6 +136,30 @@ namespace utils
         }
 
         return std::filesystem::path{ buff.data() };
+    }
+
+    static inline std::optional<wchar_t> vk_to_unshifted_char(const DWORD vk)
+    {
+        const UINT ch = ::MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR);
+        if (ch == 0 || (ch & 0x80000000u) != 0) { return std::nullopt; }      // NOTE: dead keys come with the top bit set
+        // NOTE: `MAPVK_VK_TO_CHAR` gives letters in uppercase. `CharLowerW` lowers a single character passed as the pointer's low word.
+        const auto lowered = reinterpret_cast<UINT_PTR>(::CharLowerW(reinterpret_cast<LPWSTR>(static_cast<UINT_PTR>(ch))));
+        return static_cast<wchar_t>(lowered);
+    }
+
+    static inline bool is_menu_active()
+    {
+        GUITHREADINFO gui{};
+        gui.cbSize = sizeof(gui);
+        return ::GetGUIThreadInfo(::GetCurrentThreadId(), &gui)
+            && (gui.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE)) != 0;
+    }
+
+    static inline bool is_window_moving_or_sizing()
+    {
+        GUITHREADINFO gui{};
+        gui.cbSize = sizeof(gui);
+        return ::GetGUIThreadInfo(::GetCurrentThreadId(), &gui) && (gui.flags & GUI_INMOVESIZE) != 0;
     }
 
     // NOTE: Not `final`, or `std::unique_ptr` can't fold the empty deleter away. (16 bytes instead of 8)

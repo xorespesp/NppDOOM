@@ -99,7 +99,7 @@ namespace
     }
 }
 
-void SelectedIWADSource::Fill(mj_options_t& options) const
+void SelectedIWADSource::Fill(::mj_options_t& options) const
 {
     if (_data.empty()) {
         options.iwad_path = _path.c_str();

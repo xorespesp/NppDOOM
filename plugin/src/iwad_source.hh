@@ -19,7 +19,7 @@ class SelectedIWADSource final
 {
 public:
     // Points `options` at the file path or the unpacked bytes.
-    void Fill(mj_options_t& options) const;
+    void Fill(::mj_options_t& options) const;
 
     // File path, or the built-in IWAD's archived name.
     const std::wstring& Name() const noexcept { return _name; }

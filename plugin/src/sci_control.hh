@@ -29,6 +29,19 @@ namespace npp_utils::sci
     enum class alpha : int { opaque = SC_ALPHA_OPAQUE };
     enum class modification_flags : int { none = SC_MOD_NONE };
 
+    // Keys that type into a Scintilla document, edit it or move its caret.
+    inline bool is_editing_key(const DWORD vk)
+    {
+        switch (vk) {
+        case VK_BACK: case VK_TAB: case VK_RETURN: case VK_DELETE: case VK_INSERT:
+        case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT:
+            return true;
+        default:
+            // NOTE: Dead keys count, as they type with the next key. (the cast to `wchar_t` drops their top-bit flag)
+            return static_cast<wchar_t>(::MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR)) >= L' ';
+        }
+    }
+
 } // namespace
 
 namespace npp_utils

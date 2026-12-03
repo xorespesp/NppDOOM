@@ -1,5 +1,5 @@
 #include "utils.hh"
-#include "plugin_impl.hh"
+#include "plugin.hh"
 
 BOOL APIENTRY DllMain(
 	HINSTANCE hInstDLL, 
@@ -9,10 +9,10 @@ BOOL APIENTRY DllMain(
 	try {
 		switch (fdwReason) {
 		case DLL_PROCESS_ATTACH:
-			PluginImpl::instance().onPluginModuleAttach(hInstDLL);
+			plugin::instance().onPluginModuleAttach(hInstDLL);
 			break;
 		case DLL_PROCESS_DETACH:
-			PluginImpl::instance().onPluginModuleDetach();
+			plugin::instance().onPluginModuleDetach();
 			break;
 		case DLL_THREAD_ATTACH:
 			break;
@@ -34,27 +34,27 @@ BOOL APIENTRY DllMain(
 
 extern "C" __declspec(dllexport) void setInfo(NppData nppData) {
 	kExceptionGuard.invoke("plugin init", [&] {
-		auto& pluginInst{ PluginImpl::instance() };
+		auto& pluginInst{ plugin::instance() };
 		pluginInst.setNppData(nppData);
 		pluginInst.pluginInit();
 	});
 }
 
 extern "C" __declspec(dllexport) LPCWSTR getName() {
-	return PluginImpl::kPluginName.data();
+	return plugin::kPluginName.data();
 }
 
 extern "C" __declspec(dllexport) FuncItem* getFuncsArray(int* const pNumOfFuncs) {
-	*pNumOfFuncs = PluginImpl::kNumOfCommands;
-	return PluginImpl::instance().getPluginFuncsArray();
+	*pNumOfFuncs = plugin::kNumOfCommands;
+	return plugin::instance().getPluginFuncsArray();
 }
 
 extern "C" __declspec(dllexport) void beNotified(SCNotification* const pNotify) {
 	kExceptionGuard.invoke("notification", [&] {
-		PluginImpl::instance().processNppNotification(*pNotify);
+		plugin::instance().processNppNotification(*pNotify);
 		switch (pNotify->nmhdr.code) {
 		case NPPN_SHUTDOWN:
-			PluginImpl::instance().pluginCleanUp();
+			plugin::instance().pluginCleanUp();
 			break;
 		default:
 			break;
@@ -64,7 +64,7 @@ extern "C" __declspec(dllexport) void beNotified(SCNotification* const pNotify) 
 
 extern "C" __declspec(dllexport) LRESULT messageProc(UINT uMsg, WPARAM wParam, LPARAM lParam) {
 	return kExceptionGuard.invoke("message", LRESULT{ TRUE }, [&] { 
-		return PluginImpl::instance().processNppMessage(uMsg, wParam, lParam);
+		return plugin::instance().processNppMessage(uMsg, wParam, lParam);
 	});
 }
 
