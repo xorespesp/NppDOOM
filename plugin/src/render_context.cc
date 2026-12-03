@@ -1,5 +1,5 @@
 #include "render_context.hh"
-#include "ascii_raster.hh"
+#include "rasterizer.hh"
 #include "logger.hh"
 #include "npp_utils.hh"
 #include "plugin.hh"
@@ -63,14 +63,14 @@ namespace nppdoom
             }
         }
 
-        // Highlight mode styles, one per `ascii_raster::Look`. (plain text documents only use style 0)
+        // Highlight mode styles, one per `rasterizer::cell_look`. (plain text documents only use style 0)
         constexpr int kLookStyleBase{ 1 };
 
-        // True colour styles, one per `ascii_raster::CubeColor` index, after Scintilla's predefined styles.
+        // True colour styles, one per `rasterizer::cube_color` index, after Scintilla's predefined styles.
         constexpr int kTrueStyleBase{ STYLE_LASTPREDEFINED + 1 };
-        static_assert(kTrueStyleBase + ascii_raster::kCubeLevels * ascii_raster::kCubeLevels * ascii_raster::kCubeLevels - 1 <= STYLE_MAX);
+        static_assert(kTrueStyleBase + rasterizer::kCubeLevels * rasterizer::kCubeLevels * rasterizer::kCubeLevels - 1 <= STYLE_MAX);
 
-        // `ascii_raster::kLookColors` are made for dark themes; light ones get a darker version.
+        // `rasterizer::kLookColors` are made for dark themes; light ones get a darker version.
         COLORREF adapt_to_background(const COLORREF color, const bool dark_background)
         {
             if (dark_background) { return color; }
@@ -255,8 +255,8 @@ namespace nppdoom
 
     private:
         // Text grid
-        ascii_raster::TextGrid _grid_with_document_layout(std::vector<char>& bytes);
-        ascii_raster::TextGrid _text_frame_grid();
+        rasterizer::text_grid _grid_with_document_layout(std::vector<char>& bytes);
+        rasterizer::text_grid _text_frame_grid();
         void _fill_text_cells(char ch);
         std::string_view _frame_text() const;
         void _replace_whole_document();
@@ -301,14 +301,16 @@ namespace nppdoom
         std::vector<uint32_t> _prev_cell_values;           // `_rows` * `_cols`, 0 = not filled yet
         grid_key _grid_key;
         bool _dark_background{ false };
-        ascii_raster::ToneLut _gamma_lut{ ascii_raster::MakeGammaLut(kGamma) };
-        ascii_raster::GrayImage _gray_frame;               // luma of the current frame
+        rasterizer::tone_lut _gamma_lut{ rasterizer::make_gamma_lut(kGamma) };
+        rasterizer::gray_image _gray_frame;               // luma of the current frame
+        rasterizer::gray_image _cell_brightness;          // its mean per cell
+        rasterizer::area_resizer _resizer;
         std::vector<uint32_t> _cell_pixels;                // average BGRA per cell, for the surface debug view and the true colour modes
         std::vector<uint32_t> _cell_values;                // indicator value per cell, for the surface debug view and the backdrop
         bool _highlight_styles_dark{ false };              // `_dark_background` the highlight styles were made for
         std::vector<char> _style_bytes;                    // style of every document byte, for the styled modes
-        std::vector<ascii_raster::Look> _cell_looks;       // look of each cell, for the highlight and backdrop modes
-        std::vector<uint8_t> _cube_bytes;                  // `ascii_raster::CubeColor` index of every document byte, for the true colour modes
+        std::vector<rasterizer::cell_info> _cells;         // what the G-buffer holds under each cell
+        std::vector<uint8_t> _cube_bytes;                  // `rasterizer::cube_color` index of every document byte, for the true colour modes
 
         npp_utils::sci_control _editor;                    // the view DOOM runs in
         uintptr_t _canvas_buffer_id{ 0 };
@@ -454,14 +456,14 @@ namespace nppdoom
     //
 
     // The text frame, or another buffer laid out like the document, such as its styling.
-    ascii_raster::TextGrid render_context::impl::_grid_with_document_layout(std::vector<char>& bytes) { return { _cols, _rows, _stride, bytes }; }
-    ascii_raster::TextGrid render_context::impl::_text_frame_grid() { return this->_grid_with_document_layout(_text_frame_buffer); }
+    rasterizer::text_grid render_context::impl::_grid_with_document_layout(std::vector<char>& bytes) { return { _cols, _rows, _stride, bytes }; }
+    rasterizer::text_grid render_context::impl::_text_frame_grid() { return this->_grid_with_document_layout(_text_frame_buffer); }
 
     void render_context::impl::_fill_text_cells(const char ch)
     {
-        const ascii_raster::TextGrid grid = this->_text_frame_grid();
+        const rasterizer::text_grid grid = this->_text_frame_grid();
         for (int y = 0; y < _rows; ++y) {
-            std::ranges::fill(grid.RowCells(y), ch);
+            std::ranges::fill(grid.get_row_cells(y), ch);
         }
     }
 
@@ -622,10 +624,10 @@ namespace nppdoom
             return RGB(mix(GetRValue(back_rgb), GetRValue(to_rgb)), mix(GetGValue(back_rgb), GetGValue(to_rgb)),
                 mix(GetBValue(back_rgb), GetBValue(to_rgb)));
         };
-        for (size_t i = 0; i < ascii_raster::kLookColors.size(); ++i) {
-            const uint32_t rgb = ascii_raster::kLookColors[i];
+        for (size_t i = 0; i < rasterizer::kLookColors.size(); ++i) {
+            const uint32_t rgb = rasterizer::kLookColors[i];
             const COLORREF base = rgb ? adapt_to_background(RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF), _dark_background) : plain_rgb;
-            define(kLookStyleBase + static_cast<int>(i), blend(base, ascii_raster::kLookTones[i]));
+            define(kLookStyleBase + static_cast<int>(i), blend(base, rasterizer::kLookTones[i]));
         }
         _highlight_styles_dark = _dark_background;
     }
@@ -635,11 +637,11 @@ namespace nppdoom
     {
         const std::string font = _editor.style_get_font(STYLE_DEFAULT);
         const int size = _editor.style_get_size_fractional(STYLE_DEFAULT);
-        constexpr int levels = ascii_raster::kCubeLevels;
+        constexpr int levels = rasterizer::kCubeLevels;
         for (int r = 0; r < levels; ++r) {
             for (int g = 0; g < levels; ++g) {
                 for (int b = 0; b < levels; ++b) {
-                    const int style = kTrueStyleBase + ascii_raster::CubeColor{ r, g, b }.Index();
+                    const int style = kTrueStyleBase + rasterizer::cube_color{ r, g, b }.get_index();
                     const auto channel = [](const int level) { return static_cast<BYTE>(level * 255 / (levels - 1)); };
                     _editor.style_set_font(style, font.c_str());
                     _editor.style_set_size_fractional(style, size);
@@ -726,14 +728,17 @@ namespace nppdoom
     {
         const render_mode mode = _applied_mode;
 
-        ascii_raster::ToGray(ascii_raster::FrameRgbPixels(frame), frame.width, frame.height, _gray_frame);
-        ascii_raster::EngineOptions opt;
+        rasterizer::to_gray(rasterizer::frame_rgb_pixels(frame), frame.width, frame.height, _gray_frame);
+        _resizer.resize(_gray_frame, _cols, _rows, _cell_brightness);
+        rasterizer::glyph_options opt;
         opt.dark_background = _dark_background || is_true_color_mode(mode);   // true colour draws on black
         opt.texture_detail = mode == render_mode::true_color;
         opt.tone = &_gamma_lut;
         opt.texture_mix = kTextureMix;
-        const bool needs_looks = mode == render_mode::highlight || mode == render_mode::backdrop;
-        ascii_raster::FromGBuffer(_gray_frame, ascii_raster::FrameGBuffer(frame), this->_text_frame_grid(), opt, needs_looks ? &_cell_looks : nullptr);
+        const rasterizer::gbuffer_view gb = rasterizer::frame_gbuffer(frame);
+        const rasterizer::text_grid grid = this->_text_frame_grid();
+        rasterizer::read_cells(gb, grid, _cells);
+        rasterizer::write_glyphs(_cell_brightness, gb, grid, _cells, opt);
 
         if (mode == render_mode::highlight) {
             this->_build_highlight_styling();
@@ -772,11 +777,11 @@ namespace nppdoom
     void render_context::impl::_build_highlight_styling()
     {
         _style_bytes.assign(_text_frame_buffer.size(), 0);   // '\n' keeps style 0
-        const ascii_raster::TextGrid styles = this->_grid_with_document_layout(_style_bytes);
+        const rasterizer::text_grid styles = this->_grid_with_document_layout(_style_bytes);
         for (int y = 0; y < _rows; ++y) {
-            const std::span<char> row = styles.RowCells(y);
-            std::ranges::transform(ascii_raster::SliceRow(_cell_looks, _cols, y), row.begin(),
-                [](const ascii_raster::Look look) { return static_cast<char>(kLookStyleBase + static_cast<int>(look)); });
+            const std::span<char> row = styles.get_row_cells(y);
+            std::ranges::transform(rasterizer::slice_row(_cells, _cols, y), row.begin(),
+                [](const rasterizer::cell_info& cell) { return static_cast<char>(kLookStyleBase + static_cast<int>(cell.look)); });
             _stats.runs += count_equal_value_runs(row);
         }
     }
@@ -785,8 +790,8 @@ namespace nppdoom
     void render_context::impl::_build_true_color_styling(const ::mj_frame_t& frame)
     {
         _cell_pixels.resize(static_cast<size_t>(_cols) * static_cast<size_t>(_rows));
-        ascii_raster::ResizeArea(ascii_raster::FrameRgbPixels(frame), frame.width, frame.height, _cols, _rows, _cell_pixels);
-        ascii_raster::TrueColorRuns(this->_text_frame_grid(), _cell_pixels, _cube_bytes);
+        _resizer.resize(rasterizer::frame_rgb_pixels(frame), frame.width, frame.height, _cols, _rows, _cell_pixels);
+        rasterizer::write_cube_bytes(this->_text_frame_grid(), _cell_pixels, _cube_bytes);
 
         _style_bytes.resize(_cube_bytes.size());
         std::ranges::transform(_cube_bytes, _style_bytes.begin(), [](const uint8_t cube) { return static_cast<char>(kTrueStyleBase + cube); });
@@ -797,9 +802,9 @@ namespace nppdoom
     // Needs `_cell_pixels` from `_build_true_color_styling`.
     void render_context::impl::_build_backdrop()
     {
-        _cell_values.resize(_cell_looks.size());
+        _cell_values.resize(_cells.size());
         for (size_t i = 0; i < _cell_values.size(); ++i) {
-            const auto bgr = ascii_raster::BackdropColor(_cell_looks[i], _cell_pixels[i]);
+            const auto bgr = rasterizer::backdrop_color(_cells[i].look, _cell_pixels[i]);
             _cell_values[i] = bgr ? (SC_INDICVALUEBIT | *bgr) : 0;
         }
     }
@@ -824,7 +829,7 @@ namespace nppdoom
         _editor.indicator_clear_range(0, _editor.get_length());
         uint32_t current_value = 0;
         for (int y = 0; y < _rows; ++y) {
-            const auto values = ascii_raster::SliceRow(_cell_values, _cols, y);
+            const auto values = rasterizer::slice_row(_cell_values, _cols, y);
             const size_t row_pos = static_cast<size_t>(y) * static_cast<size_t>(_stride);
             utils::for_each_run(values, [&](const size_t begin, const size_t end) {
                 if (values[begin] == 0) { return; }
@@ -841,17 +846,17 @@ namespace nppdoom
 
         // Average picture colour of every cell.
         _cell_pixels.resize(cell_count);
-        ascii_raster::ResizeArea(ascii_raster::FrameRgbPixels(frame), frame.width, frame.height, _cols, _rows, _cell_pixels);
+        _resizer.resize(rasterizer::frame_rgb_pixels(frame), frame.width, frame.height, _cols, _rows, _cell_pixels);
 
         _cell_values.resize(cell_count);
-        const ascii_raster::GBufferView gb = ascii_raster::FrameGBuffer(frame);
-        const ascii_raster::TextGrid grid = this->_text_frame_grid();
+        const rasterizer::gbuffer_view gb = rasterizer::frame_gbuffer(frame);
+        const rasterizer::text_grid grid = this->_text_frame_grid();
         for (int y = 0; y < _rows; ++y) {
-            const auto values = ascii_raster::SliceRow(_cell_values, _cols, y);
-            const auto pixels = ascii_raster::SliceRow(_cell_pixels, _cols, y);
+            const auto values = rasterizer::slice_row(_cell_values, _cols, y);
+            const auto pixels = rasterizer::slice_row(_cell_pixels, _cols, y);
             for (int x = 0; x < _cols; ++x) {
                 const size_t i = static_cast<size_t>(x);
-                const auto color = ascii_raster::DebugCellColor(gb, ascii_raster::CellPixelRect(gb, grid, x, y));
+                const auto color = rasterizer::surface_debug_color(gb, rasterizer::cell_pixel_rect(gb, grid, x, y));
                 values[i] = color ? (SC_INDICVALUEBIT | *color) : quantize_to_indicator_value(pixels[i]);  // 2D parts show their picture colour
             }
         }
@@ -862,8 +867,8 @@ namespace nppdoom
         // Merge equal colours into runs and only fill the runs that differ from the previous frame.
         uint32_t current_value = 0;
         for (int y = 0; y < _rows; ++y) {
-            const auto values = ascii_raster::SliceRow(_cell_values, _cols, y);
-            const auto prev = ascii_raster::SliceRow(_prev_cell_values, _cols, y);
+            const auto values = rasterizer::slice_row(_cell_values, _cols, y);
+            const auto prev = rasterizer::slice_row(_prev_cell_values, _cols, y);
             const size_t row_pos = static_cast<size_t>(y) * static_cast<size_t>(_stride);
             utils::for_each_run(values, [&](const size_t begin, const size_t end) {
                 _stats.runs++;
