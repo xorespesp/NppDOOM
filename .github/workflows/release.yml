@@ -60,7 +60,7 @@ jobs:
           Push-Location out/install/${{ matrix.preset }}/NppDOOM
           cmake -E tar cf "$env:GITHUB_WORKSPACE/NppDOOM_plugin_${{ matrix.arch }}.zip" --format=zip (Get-ChildItem -Name)
           Set-Location ../symbols
-          cmake -E tar cf "$env:GITHUB_WORKSPACE/NppDOOM_plugin_symbols_${{ matrix.arch }}.zip" --format=zip (Get-ChildItem -Name)
+          cmake -E tar cf "$env:GITHUB_WORKSPACE/NppDOOM_symbols_${{ matrix.arch }}.zip" --format=zip (Get-ChildItem -Name)
           Pop-Location
 
       - uses: actions/upload-artifact@v7
@@ -68,7 +68,7 @@ jobs:
           name: NppDOOM_${{ matrix.arch }}
           path: |
             NppDOOM_plugin_${{ matrix.arch }}.zip
-            NppDOOM_plugin_symbols_${{ matrix.arch }}.zip
+            NppDOOM_symbols_${{ matrix.arch }}.zip
 
   release:
     name: Draft release
@@ -87,7 +87,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $files = 'x64', 'x86', 'arm64' | ForEach-Object { "NppDOOM_plugin_$_.zip" }
-          $files += 'x64', 'x86', 'arm64' | ForEach-Object { "NppDOOM_plugin_symbols_$_.zip" }
+          $files += 'x64', 'x86', 'arm64' | ForEach-Object { "NppDOOM_symbols_$_.zip" }
           $sums = $files | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(), $_ }
           (@('SHA-256', '```') + $sums + '```') -join "`n" | Set-Content notes.md
           gh release create $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --draft --verify-tag --title $env:GITHUB_REF_NAME --notes-file notes.md
