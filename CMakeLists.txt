@@ -51,6 +51,8 @@ list(APPEND WARNING_OPTIONS /external:anglebrackets /external:W0)
 add_subdirectory(engine)
 add_subdirectory(plugin)
 
+include(cmake/frame_test.cmake)
+
 # Install license files
 install(FILES "LICENSE" DESTINATION ${PLUGIN_INSTALL_DIR}/licenses)
 install(FILES

@@ -1,0 +1,90 @@
+# Builds every CPU target and checks that the engine draws the same frames on each as on x64.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md', 'assets/**']
+  pull_request:
+    paths-ignore: ['**.md', 'assets/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64,   preset: win64-rel, runner: windows-2025-vs2026,   vcvars: x64 }
+          - { arch: x86,   preset: win32-rel, runner: windows-2025-vs2026,   vcvars: x64_x86 }
+          - { arch: arm64, preset: arm64-rel, runner: windows-11-vs2026-arm, vcvars: arm64 }
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up MSVC
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $before = @{}
+          Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvarsall.bat`" ${{ matrix.vcvars }} >nul && set" | ForEach-Object {
+            $name, $value = $_ -split '=', 2
+            if ($before[$name] -ne $value) { "$name=$value" | Add-Content $env:GITHUB_ENV }
+          }
+
+      - name: Build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake --preset ${{ matrix.preset }}
+          cmake --build --preset ${{ matrix.preset }}
+
+      - name: Hash demo frames
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake --build --preset ${{ matrix.preset }} --target mjdoom_frame_hasher
+          ./out/build/${{ matrix.preset }}/bin/mjdoom_frame_hasher.exe out/build/${{ matrix.preset }}/bin/MJDOOM.dll resources/freedoom/freedoom1.wad 4000 frame-test
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frames-${{ matrix.arch }}
+          path: frame-test/frames.txt
+
+  compare:
+    name: Compare frames
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: frames-*
+
+      - name: Compare with x64
+        run: |
+          $expected = Get-Content frames-x64/frames.txt
+          $failed = $false
+          foreach ($arch in 'x86', 'arm64') {
+            $actual = Get-Content "frames-$arch/frames.txt"
+            $lines = 0..([Math]::Max($expected.Count, $actual.Count) - 1)
+            $diff = @($lines | Where-Object { $expected[$_] -cne $actual[$_] })
+            if ($diff.Count -eq 0) {
+              "$arch matches x64 in all $($actual.Count - 1) frames."
+              continue
+            }
+            $failed = $true
+            "::error::$arch differs from x64 in $($diff.Count) lines."
+            "  " + $expected[0]
+            $diff | Select-Object -First 5 | ForEach-Object { "  x64:   $($expected[$_])"; "  ${arch}: $($actual[$_])" }
+          }
+          if ($failed) { exit 1 }
