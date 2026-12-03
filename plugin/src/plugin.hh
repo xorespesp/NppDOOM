@@ -1,28 +1,60 @@
 #pragma once
 #include "npp/PluginInterface.h"
+#include "doom_session.hh"
+#include "exception_guard.hh"
+#include "iwad_source.hh"
+#include "key_router.hh"
 #include "utils.hh"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <memory>
+#include <chrono>
+#include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+
+#include "nppdoom_version.h"
 
 namespace nppdoom
 {
     class plugin final
     {
     public:
-        static constexpr std::wstring_view kPluginName{ L"NppDOOM" };    // name in the Plugins menu
-        static constexpr int kNumOfCommands{ 4 };                        // menu items, separators included
+        static constexpr std::wstring_view kPluginName{ NPPDOOM_NAME_WSTRING };    // name in the Plugins menu
+        static constexpr int kNumOfCommands{ 4 };                                  // menu items, separators included
+
+    private:
+        // A running DOOM session & tick timer.
+        struct doom_run final
+        {
+            static constexpr std::chrono::milliseconds kFrameInterval{ 30 };
+
+            doom_run(const doom_session::options& opts, iwad_source iwad)
+                : session{ opts, std::move(iwad) }
+                // An address makes the timer ID unique on the window.
+                , frame_timer{ opts.npp_hwnd, reinterpret_cast<UINT_PTR>(&session), kFrameInterval, &plugin::_frame_timer_proc }
+            {
+                if (!frame_timer) { throw std::runtime_error("NppDOOM couldn't start its frame timer."); }
+            }
+            doom_run(const doom_run&) = delete;
+            doom_run& operator=(const doom_run&) = delete;
+
+            doom_session session;
+            utils::scoped_timer frame_timer;    // after `session`, so it stops first
+        };
 
     private:
         HINSTANCE _dll_instance{};
-        ::NppData _npp_data{};                                   // Notepad++ and Scintilla window handles
-        std::array<::FuncItem, kNumOfCommands> _func_items{};    // the plugin menu, which Notepad++ keeps and writes command IDs into
+        ::NppData _npp_data{};                                // Notepad++ and Scintilla window handles
+        std::array<::FuncItem, kNumOfCommands> _func_items{}; // the plugin menu, which Notepad++ keeps and writes command IDs into
         utils::unique_hook _key_hook;
+        key_router _key_router;                               // NOTE: outlives a run (a key can stay down after DOOM stops)
+        std::optional<doom_run> _run;
+        std::optional<std::wstring> _unreported_error;        // a caught failure with no DOOM running to report it
 
     private:
         plugin() = default;
@@ -62,7 +94,7 @@ namespace nppdoom
     private:
         // Helper function to register plugin commands
         // Returns `false` for an index out of range or a null `func`.
-        bool _register_command(
+        bool _register_menu_command(
             const size_t index,                  // zero based number to indicate the order of command
             const std::wstring_view name,        // the command name that you want to see in plugin menu
             const ::PFUNCPLUGINCMD func,         // the symbol of function (function pointer) associated with this command. The body should be defined below.
@@ -84,36 +116,40 @@ namespace nppdoom
             return true;
         }
 
-        bool _register_separator(const size_t index) {
+        bool _register_menu_separator(const size_t index) {
             if (index >= kNumOfCommands) { return false; }
             // NOTE: Notepad++ draws an item without a function as a separator line.
             _func_items[index] = ::FuncItem{};
             return true;
         }
 
-        // `WH_KEYBOARD` hook procedure on the Notepad++ UI thread. (not the global `WH_KEYBOARD_LL`)
-        // https://learn.microsoft.com/windows/win32/winmsg/keyboardproc
+    private:
+        //
+        // Win32 CALLBACKS
+        //
+
         static LRESULT CALLBACK _key_hook_proc(int code, WPARAM wparam, LPARAM lparam) noexcept;
+        static void CALLBACK _frame_timer_proc(HWND hwnd, UINT msg, UINT_PTR id, DWORD time) noexcept;
 
     public:
+        template <void (plugin::* Command)()>
+        static void _wrap_menu_command() noexcept;
+
         //
-        // Commands
+        // Menu Commands
         //
 
-        static void command_open_iwad_folder();
-        static void command_start_doom();
-        static void command_stop_doom();
-        static void command_pause_doom();
-        static void command_resume_doom();
-        static void command_about();
+        void command_open_iwad_folder();
+        void command_start_doom();
+        void command_stop_doom();
+        void command_pause_doom();
+        void command_resume_doom();
+        void command_about();
 
-    public:
-        // Every caught exception ends up here.
-        static void on_caught_exception(std::string_view where, std::string_view what) noexcept;
+    private:
+        // exception_guard.hh
+        friend void global_exception_guard_handler(std::string_view where, std::string_view what) noexcept;
 
     }; // class
-
-    // Guards every entry point that Notepad++, Windows or the engine calls through C.
-    inline constexpr utils::exception_guard kExceptionGuard{ &plugin::on_caught_exception };
 
 } // namespace

@@ -1,8 +1,8 @@
 #include "render_context.hh"
 #include "rasterizer.hh"
 #include "logger.hh"
+#include "exception_guard.hh"
 #include "npp_utils.hh"
-#include "plugin.hh"
 #include "sci_control.hh"
 #include "utils.hh"
 
@@ -17,6 +17,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "nppdoom_version.h"
 
 namespace nppdoom
 {
@@ -333,7 +335,7 @@ namespace nppdoom
 
     render_context::impl::~impl()
     {
-        kExceptionGuard.invoke("view restore", [this] { this->detach(); });
+        kGlobalExceptionGuard.invoke("view restore", [this] { this->detach(); });
     }
 
     bool render_context::impl::attach(const HWND view_hwnd, const uintptr_t canvas_buffer_id)
@@ -409,7 +411,7 @@ namespace nppdoom
         _editor.set_read_only(false);
         steady_clock::time_point setup_tp = begin_tp, converted_tp = begin_tp;
         bool drawn = false;
-        kExceptionGuard.invoke("frame drawing", [&] {
+        kGlobalExceptionGuard.invoke("frame drawing", [&] {
             this->_update_dark_background();
             this->_ensure_grid();
             this->_switch_render_mode(_surface_debug ? render_mode::surface_debug : _chosen_mode);
@@ -430,7 +432,7 @@ namespace nppdoom
         ::InvalidateRect(_editor.get_hwnd(), nullptr, FALSE);
         ::UpdateWindow(_editor.get_hwnd()); // paint right away so its cost shows up in the stats
         if (drawn) {
-            kExceptionGuard.invoke("frame stats", [&] {
+            kGlobalExceptionGuard.invoke("frame stats", [&] {
                 this->_accumulate_stats(begin_tp, setup_tp, converted_tp, sci_tp, steady_clock::now());
             });
         }
@@ -570,8 +572,8 @@ namespace nppdoom
     void render_context::impl::_update_status_bar() const
     {
         const std::wstring text = _stats_text.empty()
-            ? std::wstring(plugin::kPluginName)
-            : std::format(L"{}: {}", plugin::kPluginName, _stats_text);
+            ? std::wstring(NPPDOOM_NAME_WSTRING)
+            : std::format(L"{}: {}", NPPDOOM_NAME_WSTRING, _stats_text);
         ::SendMessageW(_npp_hwnd,
             NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(text.c_str()));
     }

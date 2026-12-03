@@ -1,6 +1,6 @@
 #include "doom_session.hh"
+#include "exception_guard.hh"
 #include "logger.hh"
-#include "plugin.hh"
 
 #include <bit>
 #include <stdexcept>
@@ -24,7 +24,7 @@ namespace nppdoom
         static void on_exit(void* userctx, int code, const ::mj_u8char_t* message) noexcept
         {
             auto& session = *static_cast<doom_session*>(userctx);
-            kExceptionGuard.invoke("engine exit", [&] {
+            kGlobalExceptionGuard.invoke("engine exit", [&] {
                 const std::wstring text = message ? utils::string::utf8_to_wide(message) : L"";
                 NPPDOOM_LOG_INFO(L"----- ENGINE EXIT ({}) {}", code, text);
                 if (code != 0) {
@@ -35,7 +35,7 @@ namespace nppdoom
 
         static void on_log(void* /*userctx*/, int level, const ::mj_u8char_t* line) noexcept
         {
-            kExceptionGuard.invoke("engine log", [&] {
+            kGlobalExceptionGuard.invoke("engine log", [&] {
                 const std::wstring text = utils::string::utf8_to_wide(line);
                 if (level == MJ_LOG_ERROR) {
                     NPPDOOM_LOG_WARN(L"[MJDOOM] {}", text);
@@ -123,7 +123,7 @@ namespace nppdoom
         _stopped = true;
         _paused = true;
         // A restore step that fails becomes the stop's error, and the stop still succeeds.
-        kExceptionGuard.invoke("stop", [this] { _render_ctx.detach(); });
+        kGlobalExceptionGuard.invoke("stop", [this] { _render_ctx.detach(); });
         return true;
     }
 

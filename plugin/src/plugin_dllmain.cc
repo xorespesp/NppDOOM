@@ -33,7 +33,7 @@ BOOL APIENTRY DllMain(
 //
 
 extern "C" __declspec(dllexport) void setInfo(::NppData npp_data) {
-    nppdoom::kExceptionGuard.invoke("plugin init", [&] {
+    nppdoom::kGlobalExceptionGuard.invoke("plugin init", [&] {
         auto& inst{ nppdoom::plugin::instance() };
         inst.set_npp_data(npp_data);
         inst.init();
@@ -51,7 +51,7 @@ extern "C" __declspec(dllexport) ::FuncItem* getFuncsArray(int* const num_funcs)
 }
 
 extern "C" __declspec(dllexport) void beNotified(::SCNotification* const notify) {
-    nppdoom::kExceptionGuard.invoke("notification", [&] {
+    nppdoom::kGlobalExceptionGuard.invoke("notification", [&] {
         nppdoom::plugin::instance().process_npp_notification(*notify);
         switch (notify->nmhdr.code) {
         case NPPN_SHUTDOWN:
@@ -64,7 +64,7 @@ extern "C" __declspec(dllexport) void beNotified(::SCNotification* const notify)
 }
 
 extern "C" __declspec(dllexport) LRESULT messageProc(UINT msg, WPARAM wparam, LPARAM lparam) {
-    return nppdoom::kExceptionGuard.invoke("message", LRESULT{ TRUE }, [&] { 
+    return nppdoom::kGlobalExceptionGuard.invoke("message", LRESULT{ TRUE }, [&] { 
         return nppdoom::plugin::instance().process_npp_message(msg, wparam, lparam);
     });
 }

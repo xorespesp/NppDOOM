@@ -22,6 +22,7 @@ target_sources(${TARGET_NAME} PRIVATE
     "src/plugin.hh"
     "src/doom_session.cc"
     "src/doom_session.hh"
+    "src/exception_guard.hh"
     "src/iwad_source.cc"
     "src/iwad_source.hh"
     "src/key_router.cc"

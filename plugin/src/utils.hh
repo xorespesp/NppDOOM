@@ -5,9 +5,9 @@
 #include <array>
 #include <bit>
 #include <cassert>
+#include <chrono>
 #include <concepts>
 #include <cstddef>
-#include <exception>
 #include <filesystem>
 #include <functional>
 #include <iterator>
@@ -70,46 +70,6 @@ namespace nppdoom::utils
         }
 
     } // namespace
-
-    // Stops exceptions from leaving code that C calls, such as Win32 callbacks and DLL exports, and reports each one to `handler`.
-    struct exception_guard final
-    {
-    public:
-        using handler_type = void (*)(std::string_view where, std::string_view what) noexcept;
-
-    public:
-        // Call only inside a catch block.
-        void report_exception(const std::string_view where, const std::exception_ptr& exception) const noexcept
-        {
-            assert(exception && "pass std::current_exception() inside a catch block");
-            if (!exception) { return; }     // nothing failed
-
-            try { std::rethrow_exception(exception); }
-            catch (const std::exception& e) { handler(where, e.what()); }
-            catch (...) { handler(where, "unknown exception"); }
-        }
-
-        template <class Fn>
-            requires std::invocable<Fn&>
-        std::invoke_result_t<Fn&> invoke(const std::string_view where, std::invoke_result_t<Fn&> fallback, Fn&& fn) const noexcept
-        {
-            try { return std::invoke(fn); }
-            catch (...) { this->report_exception(where, std::current_exception()); return fallback; }
-        }
-
-        template <class Fn>
-            requires std::invocable<Fn&> && std::is_void_v<std::invoke_result_t<Fn&>>
-        void invoke(const std::string_view where, Fn&& fn) const noexcept
-        {
-            try { std::invoke(fn); }
-            catch (...) { this->report_exception(where, std::current_exception()); }
-        }
-
-    public:
-        handler_type handler{ [](const std::string_view where, const std::string_view what) noexcept {
-            try { NPPDOOM_LOG_ERROR("exception in {}: {}", where, what); } catch (...) {}
-        } };
-    };
 
     inline HMODULE get_current_module_handle()
     {
@@ -174,6 +134,32 @@ namespace nppdoom::utils
 
     using unique_module = unique_handle<HMODULE, &::FreeLibrary>;
     using unique_hook = unique_handle<HHOOK, &::UnhookWindowsHookEx>;
+
+    class scoped_timer final
+    {
+    public:
+        scoped_timer(
+            const HWND hwnd, 
+            const UINT_PTR id, 
+            const std::chrono::milliseconds interval,
+            void (CALLBACK* const proc)(HWND, UINT, UINT_PTR, DWORD) noexcept
+        ) noexcept
+            : _hwnd{ ::SetTimer(hwnd, id, static_cast<UINT>(interval.count()), proc) != 0 ? hwnd : nullptr }
+            , _id{ id }
+        {
+            assert(hwnd && "a window timer needs a window");
+        }
+        ~scoped_timer() { if (_hwnd) { ::KillTimer(_hwnd, _id); } }
+        scoped_timer(const scoped_timer&) = delete;
+        scoped_timer& operator=(const scoped_timer&) = delete;
+
+        // `false` when `SetTimer` failed.
+        explicit operator bool() const noexcept { return _hwnd != nullptr; }
+
+    private:
+        HWND _hwnd;
+        UINT_PTR _id;
+    };
 
     // Null when loading fails.
     inline unique_module load_library(const std::filesystem::path& path)

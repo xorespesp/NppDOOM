@@ -1,5 +1,7 @@
-// NppDOOM version, filled in by CMake from the root `project()` version.
+// NppDOOM name and version, filled in by CMake.
 #pragma once
+
+#define NPPDOOM_NAME_WSTRING     L"@TARGET_NAME@"
 
 #define NPPDOOM_VERSION_MAJOR    @PROJECT_VERSION_MAJOR@
 #define NPPDOOM_VERSION_MINOR    @PROJECT_VERSION_MINOR@
