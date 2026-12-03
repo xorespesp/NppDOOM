@@ -240,6 +240,9 @@ namespace nppdoom
 
         void pause();
         void resume();
+
+        bool is_canvas_visible() const { return _editor.is_attached() && _editor.get_doc_pointer() == _canvas_document; }
+        
         void reapply_view_settings();
 
         HWND get_view_hwnd() const { return _editor.get_hwnd(); }
@@ -930,6 +933,7 @@ namespace nppdoom
     void render_context::detach() { _impl->detach(); }
     void render_context::pause() { _impl->pause(); }
     void render_context::resume() { _impl->resume(); }
+    bool render_context::is_canvas_visible() const { return _impl->is_canvas_visible(); }
     void render_context::reapply_view_settings() { _impl->reapply_view_settings(); }
     HWND render_context::get_view_hwnd() const { return _impl->get_view_hwnd(); }
     uintptr_t render_context::get_canvas_buffer_id() const { return _impl->get_canvas_buffer_id(); }

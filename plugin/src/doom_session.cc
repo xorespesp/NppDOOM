@@ -170,6 +170,8 @@ namespace nppdoom
     void doom_session::resume()
     {
         if (!_paused || _stopped) { return; }
+        // NOTE: Stay paused while the view shows another buffer, as when the canvas was moved or cloned to the other view.
+        if (!_render_ctx.is_canvas_visible()) { return; }
         NPPDOOM_LOG_DEBUG("----- RESUME DOOM!!");
         _paused = false;
         _render_ctx.resume();

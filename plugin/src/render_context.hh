@@ -28,6 +28,9 @@ namespace nppdoom
         void pause();
         void resume();
 
+        // Whether the view is showing the canvas.
+        bool is_canvas_visible() const;
+
         // Sets the view up again after Notepad++ restyles it.
         void reapply_view_settings();
 
