@@ -2,7 +2,9 @@
 #include "npp/PluginInterface.h"
 #include "utils.hh"
 
+#include <algorithm>
 #include <array>
+#include <cassert>
 #include <memory>
 #include <span>
 #include <string>
@@ -10,7 +12,8 @@
 
 namespace nppdoom
 {
-    class plugin final {
+    class plugin final
+    {
     public:
         static constexpr std::wstring_view kPluginName{ L"NppDOOM" };    // name in the Plugins menu
         static constexpr int kNumOfCommands{ 4 };                        // menu items, separators included
@@ -64,13 +67,16 @@ namespace nppdoom
             const std::wstring_view name,        // the command name that you want to see in plugin menu
             const ::PFUNCPLUGINCMD func,         // the symbol of function (function pointer) associated with this command. The body should be defined below.
             const bool check_on_init,            // (optional) Make this menu item be checked visually
-            ::ShortcutKey* const shortcut_key    // (optional) Define a shortcut to trigger this command
-        ) {
+            ::ShortcutKey* const shortcut_key)   // (optional) Define a shortcut to trigger this command
+        {
             if (index >= kNumOfCommands) { return false; }
             if (!func) { return false; }
 
             ::FuncItem& new_func = _func_items[index];
-            ::lstrcpyW(new_func._itemName, name.data());
+            assert(name.size() < std::size(new_func._itemName) && "menu item name too long");
+            const std::wstring_view fitted = name.substr(0, std::size(new_func._itemName) - 1);
+            std::ranges::copy(fitted, new_func._itemName);
+            new_func._itemName[fitted.size()] = L'\0';
             new_func._pFunc = func;
             new_func._init2Check = check_on_init;
             new_func._pShKey = shortcut_key;

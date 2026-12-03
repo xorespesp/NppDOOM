@@ -24,7 +24,7 @@ namespace nppdoom::utils
     namespace string
     {
         // UTF-8 to UTF-16, invalid bytes becoming U+FFFD.
-        static inline std::wstring utf8_to_wide(const std::u8string_view utf8)
+        inline std::wstring utf8_to_wide(const std::u8string_view utf8)
         {
             std::wstring s;
             const auto* bytes = reinterpret_cast<const char*>(utf8.data());
@@ -40,7 +40,7 @@ namespace nppdoom::utils
         }
 
         // ANSI code page to UTF-16.
-        static inline std::wstring ansi_to_wide(const std::string_view ansi)
+        inline std::wstring ansi_to_wide(const std::string_view ansi)
         {
             std::wstring s;
             const int length = static_cast<int>(ansi.size());
@@ -55,7 +55,7 @@ namespace nppdoom::utils
         }
 
         // UTF-16 to the ANSI code page, characters it lacks becoming its default character.
-        static inline std::string wide_to_ansi(const std::wstring_view wide)
+        inline std::string wide_to_ansi(const std::wstring_view wide)
         {
             std::string s;
             const int length = static_cast<int>(wide.size());
@@ -72,7 +72,8 @@ namespace nppdoom::utils
     } // namespace
 
     // Stops exceptions from leaving code that C calls, such as Win32 callbacks and DLL exports, and reports each one to `handler`.
-    struct exception_guard final {
+    struct exception_guard final
+    {
     public:
         using handler_type = void (*)(std::string_view where, std::string_view what) noexcept;
 
@@ -110,7 +111,7 @@ namespace nppdoom::utils
         } };
     };
 
-    static inline HMODULE get_current_module_handle()
+    inline HMODULE get_current_module_handle()
     {
         // https://stackoverflow.com/a/6924332
         HMODULE hmod{};
@@ -126,7 +127,7 @@ namespace nppdoom::utils
         return hmod;
     }
 
-    static inline std::filesystem::path get_current_module_image_path()
+    inline std::filesystem::path get_current_module_image_path()
     {
         std::array<wchar_t, MAX_PATH> buff{};
         if (!::GetModuleFileNameW(get_current_module_handle(), &buff[0], static_cast<DWORD>(buff.size()))) {
@@ -137,7 +138,7 @@ namespace nppdoom::utils
         return std::filesystem::path{ buff.data() };
     }
 
-    static inline std::optional<wchar_t> vk_to_unshifted_char(const DWORD vk)
+    inline std::optional<wchar_t> vk_to_unshifted_char(const DWORD vk)
     {
         const UINT ch = ::MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR);
         if (ch == 0 || (ch & 0x80000000u) != 0) { return std::nullopt; }      // NOTE: dead keys come with the top bit set
@@ -146,7 +147,7 @@ namespace nppdoom::utils
         return static_cast<wchar_t>(lowered);
     }
 
-    static inline bool is_menu_active()
+    inline bool is_menu_active()
     {
         GUITHREADINFO gui{};
         gui.cbSize = sizeof(gui);
@@ -154,7 +155,7 @@ namespace nppdoom::utils
             && (gui.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE)) != 0;
     }
 
-    static inline bool is_window_moving_or_sizing()
+    inline bool is_window_moving_or_sizing()
     {
         GUITHREADINFO gui{};
         gui.cbSize = sizeof(gui);
@@ -175,7 +176,7 @@ namespace nppdoom::utils
     using unique_hook = unique_handle<HHOOK, &::UnhookWindowsHookEx>;
 
     // Null when loading fails.
-    static inline unique_module load_library(const std::filesystem::path& path)
+    inline unique_module load_library(const std::filesystem::path& path)
     {
         return unique_module{ ::LoadLibraryW(path.c_str()) };
     }

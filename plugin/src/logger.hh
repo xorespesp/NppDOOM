@@ -19,7 +19,8 @@
 
 namespace nppdoom::utils
 {
-    class simple_logger final {
+    class simple_logger final
+    {
     public:
         enum class level {
             trace,

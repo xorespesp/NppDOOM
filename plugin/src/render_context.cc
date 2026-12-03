@@ -735,7 +735,8 @@ namespace nppdoom
             this->_build_highlight_styling();
         } else if (is_true_color_mode(mode)) {
             this->_build_true_color_styling(frame);
-        } if (mode == render_mode::backdrop) {
+        }
+        if (mode == render_mode::backdrop) {
             this->_build_backdrop();
         }
 
