@@ -258,6 +258,13 @@ Z_Malloc
     memblock_t*	base;
     void *result;
 
+#ifdef MJDOOM
+    // Room for a zeroed tail (see below) on blocks that can hold textures, which level data and thinkers don't.
+    if (tag != PU_LEVEL && tag != PU_LEVSPEC)
+    {
+        size += 128;
+    }
+#endif
     size = (size + MEM_ALIGN - 1) & ~(MEM_ALIGN - 1);
     
     // scan through the block list,
@@ -339,6 +346,12 @@ Z_Malloc
     base->tag = tag;
 
     result  = (void *) ((byte *)base + sizeof(memblock_t));
+
+#ifdef MJDOOM
+    // `R_DrawColumn` reads up to 127 bytes from a column's start, so a short texture's last column runs past its block, into pointers that change every run.
+    // Zeroing the block and its tail makes those pixels the same on every run and CPU.
+    memset(result, 0, base->size - sizeof(memblock_t));
+#endif
 
     if (base->user)
     {
