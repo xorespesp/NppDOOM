@@ -340,7 +340,20 @@ namespace nppdoom
 
     void plugin::command_start_doom()
     {
-        if (_run) { return; }
+        // Only one DOOM runs at a time, so show its tab instead. (`NPPN_BUFFERACTIVATED` then resumes it)
+        const bool is_already_running = _run.has_value();
+        if (is_already_running) {
+            const doom_session& session = _run->session;
+            const bool is_tab_shown = npp_utils::activate_buffer(
+                _npp_data._nppHandle, 
+                session.get_canvas_buffer_id(), 
+                session.get_view_hwnd() == _npp_data._scintillaSecondHandle ? SUB_VIEW : MAIN_VIEW // canvas_view
+            );
+            if (!is_tab_shown) {
+                NPPDOOM_LOG_WARN("no tab holds the DOOM canvas");
+            }
+            return;
+        }
 
         NPPDOOM_LOG_INFO("----- START DOOM!!");
 

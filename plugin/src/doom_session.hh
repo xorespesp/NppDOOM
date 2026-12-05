@@ -81,6 +81,7 @@ namespace nppdoom
         // Rendering
         //
         
+        HWND get_view_hwnd() const { return _render_ctx.get_view_hwnd(); }
         uintptr_t get_canvas_buffer_id() const { return _render_ctx.get_canvas_buffer_id(); }
 
         // Sets the view up again after Notepad++ restyles it.

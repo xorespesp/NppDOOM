@@ -2,7 +2,7 @@
 #include <Windows.h>
 #include "npp/PluginInterface.h"
 
-#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -40,6 +40,44 @@ namespace nppdoom::npp_utils
         case 1:  return npp_data._scintillaSecondHandle;
         default: return std::nullopt;
         }
+    }
+
+    // Activates the tab that holds the buffer. A buffer open in both views is activated in `priority_view`. (`MAIN_VIEW` or `SUB_VIEW`)
+    // Returns `false` when no tab holds it.
+    inline bool activate_buffer(const HWND npp_hwnd, const uintptr_t buffer_id, const int priority_view)
+    {
+        /**
+         * https://npp-user-manual.org/docs/plugin-communication/#2081nppm_getposfrombufferid
+         * [2081] NPPM_GETPOSFROMBUFFERID
+         * Gets 0-based document viewIndex and docIndex from given buffer ID, encoded as a single 32-bit integer:
+         * The 30 lowest bits of the return value are the docIndex.
+         * Bit 30 indicates which viewIndex has the buffer (0 for main view, 1 for secondary view).
+         *
+         * Parameters:
+         * 
+         * wParam [in]    UINT_PTR bufferID
+         * lParam [in]    int priorityView, which must be either 0 (main view) or 1 (secondary view).
+         *                It will search the chosen view first, but if the given bufferID cannot be found in the chosen view, the other view will also be searched.
+         * Return value:  Returns -1 if bufferID doesn’t exist, else returns the encoded viewIndex and docIndex.
+         **/
+
+        // The view is in the top 2 bits and the tab index in the other 30.
+        const int pos = static_cast<int>(::SendMessageW(npp_hwnd, NPPM_GETPOSFROMBUFFERID, static_cast<WPARAM>(buffer_id), priority_view));
+        if (pos == -1) { return false; }
+
+        /**
+         * https://npp-user-manual.org/docs/plugin-communication/#2052nppm_activatedoc
+         * [2052] NPPM_ACTIVATEDOC
+         * Switches to the document by the given viewIndex and docIndex.
+         *
+         * Parameters:
+         *
+         * wParam [in]    int viewIndex, which must be either 0 (main view) or 1 (secondary view).
+         * lParam [in]    int docIndex, a 0-based index which indicates which document to activate from the selected view’s list of documents.
+         * Return value:  Returns True
+         **/
+        ::SendMessageW(npp_hwnd, NPPM_ACTIVATEDOC, static_cast<WPARAM>((pos >> 30) & 0x3), static_cast<LPARAM>(pos & 0x3FFFFFFF));
+        return true;
     }
 
     // The current document's language as the status bar shows it.
