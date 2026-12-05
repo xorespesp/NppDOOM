@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 
 project(NppDOOM 
-    VERSION 0.1.2 
+    VERSION 0.1.3
     HOMEPAGE_URL "https://github.com/xorespesp/NppDOOM" 
     LANGUAGES C CXX
 )
