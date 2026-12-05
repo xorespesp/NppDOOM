@@ -82,7 +82,7 @@
             if (-not (Test-Path -LiteralPath $dll)) { throw "$zip has no NppDOOM.dll at its root." }
             if ((Get-Machine $dll) -ne $machine) { throw "$zip isn't the $arch build that $exe needs." }
 
-            # Files are overwritten, never removed, as the plugin folder may hold the user's IWAD.
+            # Files are overwritten, never removed, so anything else in the plugin folder stays.
             $copy = '$ErrorActionPreference = ''Stop''; ' +
                 "New-Item -ItemType Directory -Force -Path $(Quote $target) | Out-Null; " +
                 "Copy-Item -Recurse -Force -Path $(Quote (Join-Path $files '*')) -Destination $(Quote $target)"

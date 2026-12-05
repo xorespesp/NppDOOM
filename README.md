@@ -21,7 +21,7 @@ Download the installer (64-bit recommended) and install it.
 
 ### 2. Install NppDOOM
 
-**From PowerShell**
+**From PowerShell:**
 
 ```powershell
 PS> irm https://raw.githubusercontent.com/xorespesp/NppDOOM/main/install.ps1 | iex
@@ -32,17 +32,25 @@ This downloads the latest release and puts it in your Notepad++ plugins folder.
 > [!NOTE]
 > It asks you to close Notepad++ first, and Windows may ask for permission to copy the files.
 
-**Or manually**
+**Or manually:**
 
-1. From the [latest release](https://github.com/xorespesp/NppDOOM/releases/latest), download the zip for your Notepad++: `NppDOOM_plugin_x64.zip` for 64-bit, `NppDOOM_plugin_x86.zip` for 32-bit or `NppDOOM_plugin_arm64.zip` for ARM64. (`? > About Notepad++` shows which one you have.)
+1. From the [latest release](https://github.com/xorespesp/NppDOOM/releases/latest), download the zip that matches your Notepad++ (`? > About Notepad++` shows which one you have):
+   - 64-bit: `NppDOOM_plugin_x64.zip`
+   - 32-bit: `NppDOOM_plugin_x86.zip`
+   - ARM64: `NppDOOM_plugin_arm64.zip`
 2. In Notepad++, click `Plugins > Open Plugins Folder...`, make a folder named `NppDOOM`, and extract the zip into it.
 3. Restart Notepad++.
 
 ### 3. Play
 
-Click `Plugins > NppDOOM > Run DOOM`. (Without a WAD file of your own, it runs the built-in Freedoom.)
+Click `Plugins > NppDOOM > Run DOOM`.
 
 The game opens in a new document tab. Switching to another tab pauses it, and closing the tab quits.
+
+> [!TIP]
+> It runs the built-in [Freedoom](https://freedoom.github.io/) by default.  
+> To play the original games, click `Plugins > NppDOOM > Settings...`, press `Add...` and pick the IWAD from your copy of the game. (e.g. `DOOM.WAD` or `DOOM2.WAD`)  
+> Mods (PWADs) are not loaded.
 
 ## Controls
 
@@ -64,22 +72,15 @@ Classic cheat codes like IDDQD work too.
   <sub>Playing Freedoom, E1M6</sub>
 </p>
 
-## WAD files
-
-NppDOOM has [Freedoom](https://freedoom.github.io/) built in and runs it whenever no other IWAD is found. To play the original games, click `Plugins > NppDOOM > Open IWAD Folder...`, copy `DOOM.WAD` or `DOOM2.WAD` from your copy of the game into the folder that opens, and run DOOM again. Other IWADs such as `PLUTONIA.WAD` and `TNT.WAD` work too. Mods (PWADs) are not loaded.
-
 ## Under the hood
 
-To keep the scene as readable as possible in text, I modified DOOM's renderer to fill a G-buffer as it renders, so each character can be chosen from it.
-
-For every pixel, the G-buffer keeps which surface was rendered, its light level and its orientation. Each character cell looks at the pixels it covers and picks a glyph by what they belong to, so shapes and outlines survive the drop in resolution. Colors come from the same data.
+To keep the scene as readable as possible in text, I modified DOOM's renderer to fill a G-buffer as it renders, so each character can be chosen from it.  
+Each frame then replaces the text of an ordinary Notepad++ tab, all on the CPU at about 30 fps.
 
 <p align="center">
   <img src="assets/gbuffer-to-text.png" width="880" alt="A frame, its G-buffer, and the text it becomes in Mono and Highlight"><br>
   <sub>Turning a frame into text through its G-buffer</sub>
 </p>
-
-Each frame then replaces the text of an ordinary Notepad++ tab, all on the CPU at about 30 fps.
 
 ## Build from source
 
@@ -96,6 +97,5 @@ PS> cmake --build --preset win64-rel --target install
 
 ## License
 
-NppDOOM is licensed under the [GPL-3.0](LICENSE), running on a modified engine derived from Chocolate Doom.
-
+NppDOOM is licensed under the [GPL-3.0](LICENSE), running on a modified engine derived from Chocolate Doom.  
 DOOM is a registered trademark of id Software LLC, a ZeniMax Media company. NppDOOM is not affiliated with or endorsed by them.

@@ -3,41 +3,41 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "mjdoom/mjdoom.h"
 
 namespace nppdoom
 {
-    // Plugin folders where a user can drop an IWAD.
-    struct iwad_search_folders final
-    {
-        std::filesystem::path config;   // this plugin's config folder
-        std::filesystem::path plugin;   // this DLL's folder
-    };
-
     // The IWAD the engine runs, owning what it points `mj_options_t` at.
     class iwad_source final
     {
     public:
-        // Points `options` at the file path or the unpacked bytes.
-        void fill_options(::mj_options_t& options) const;
+        // A user's IWAD file. `std::nullopt` if it isn't one.
+        static std::optional<iwad_source> from_file(const std::filesystem::path& file);
 
-        // File path, or the built-in IWAD's archived name.
-        const std::wstring& get_name() const noexcept { return _name; }
+        // The Freedoom built into this DLL, unpacked. Throws `std::runtime_error` if broken.
+        // NOTE: Keep the result until MJDOOM.dll unloads, as the engine reads an in-memory IWAD directly.
+        static iwad_source from_builtin();
+
+    public:
+        // Points `options` at the file path or the unpacked bytes.
+        void fill_iwad_options(::mj_options_t& options) const;
 
     private:
-        friend std::optional<iwad_source> find_iwad(const iwad_search_folders& folders);
-        iwad_source() = default;
+        using source_type = std::variant<std::u8string, std::vector<std::byte>>;   // a user's IWAD file, or the built-in one unpacked
 
-        std::wstring _name;
-        std::u8string _path;            // a user's IWAD file
-        std::vector<std::byte> _data;   // the built-in IWAD, unpacked
+        explicit iwad_source(source_type from) : _source{ std::move(from) } {}
+
+        source_type _source;
     };
 
-    // The first user IWAD in `folders`, or else the built-in Freedoom. `std::nullopt` if that can't be unpacked.
-    // Throws for a path with no UTF-8 form.
-    // NOTE: Keep the result until MJDOOM.dll unloads, as the engine reads an in-memory IWAD directly.
-    std::optional<iwad_source> find_iwad(const iwad_search_folders& folders);
+    // Whether the file is a `.wad` with the IWAD header.
+    bool is_iwad_file(const std::filesystem::path& file);
+
+    // The IWADs in `folder`, by name.
+    std::vector<std::filesystem::path> list_iwads(const std::filesystem::path& folder);
 
 } // namespace

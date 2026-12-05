@@ -139,7 +139,7 @@ namespace nppdoom
         // Menu Commands
         //
 
-        void command_open_iwad_folder();
+        void command_settings();
         void command_start_doom();
         void command_stop_doom();
         void command_pause_doom();

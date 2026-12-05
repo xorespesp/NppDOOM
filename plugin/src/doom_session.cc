@@ -116,7 +116,7 @@ namespace nppdoom
             host.log = &engine_callbacks::on_log;
 
             ::mj_options_t engine_options{};
-            _iwad.fill_options(engine_options);
+            _iwad.fill_iwad_options(engine_options);
             engine_options.config_dir = config_dir.c_str();
             engine_options.enable_gbuffer = 1;
 

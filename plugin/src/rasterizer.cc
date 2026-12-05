@@ -505,7 +505,15 @@ namespace nppdoom::rasterizer
             break;
         }
         case cell_look::exit:       from_rgb(kExit); striped = true; break;
-        default:                    return std::nullopt;
+        // 2D parts, the weapon in hand and things keep their picture colour.
+        case cell_look::overlay:
+        case cell_look::held_light: case cell_look::held_medium: case cell_look::held_heavy: case cell_look::held_super:
+        case cell_look::monster: case cell_look::projectile: case cell_look::health: case cell_look::armor:
+        case cell_look::weapon_melee: case cell_look::weapon_medium: case cell_look::weapon_heavy: case cell_look::weapon_super:
+        case cell_look::ammo: case cell_look::key_blue: case cell_look::key_yellow: case cell_look::key_red:
+        case cell_look::powerup: case cell_look::barrel: case cell_look::obstacle: case cell_look::decoration:
+        case cell_look::count:
+            return std::nullopt;
         }
         double shade = outline_glyph(gb, rect) ? 0.6 : 1.0;
         if (striped && y % 2 != 0) { shade *= kStripeShade; }   // so they stand out from walls of a similar colour

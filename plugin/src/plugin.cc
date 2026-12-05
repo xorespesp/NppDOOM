@@ -6,7 +6,9 @@
 #include "key_router.hh"
 #include "logger.hh"
 #include "npp_utils.hh"
+#include "plugin_config.hh"
 #include "resource.h"
+#include "settings_dialog.hh"
 #include "utils.hh"
 
 #include <filesystem>
@@ -70,8 +72,10 @@ namespace nppdoom
                  **/
                 // Takes Notepad++'s dark mode. Versions without this message leave the dialog light.
                 // NOTE: `lparam` of `WM_INITDIALOG` is the Notepad++ window.
-                ::SendMessageW(reinterpret_cast<HWND>(lparam), NPPM_DARKMODESUBCLASSANDTHEME,
-                    static_cast<WPARAM>(NppDarkMode::dmfInit), reinterpret_cast<LPARAM>(dialog));
+                ::SendMessageW(reinterpret_cast<HWND>(lparam), 
+                    NPPM_DARKMODESUBCLASSANDTHEME,
+                    static_cast<WPARAM>(NppDarkMode::dmfInit), reinterpret_cast<LPARAM>(dialog)
+                );
                 ::SetFocus(::GetDlgItem(dialog, IDOK));
                 return FALSE;    // focus set above
             case WM_NOTIFY: {
@@ -202,7 +206,7 @@ namespace nppdoom
         NPPDOOM_LOG_DEBUG("{} ENTER", __func__);
 
         this->_register_menu_command(0, L"Run DOOM", &_wrap_menu_command<&plugin::command_start_doom>, false, nullptr);
-        this->_register_menu_command(1, L"Open IWAD Folder...", &_wrap_menu_command<&plugin::command_open_iwad_folder>, false, nullptr);
+        this->_register_menu_command(1, L"Settings...", &_wrap_menu_command<&plugin::command_settings>, false, nullptr);
         this->_register_menu_separator(2);
         this->_register_menu_command(3, L"About...", &_wrap_menu_command<&plugin::command_about>, false, nullptr);
 
@@ -325,17 +329,13 @@ namespace nppdoom
         }
     }
 
-    void plugin::command_open_iwad_folder()
+    void plugin::command_settings()
     {
-        const HWND npp = _npp_data._nppHandle;
-        const std::filesystem::path folder = get_config_folder(npp);
-        std::error_code ec;
-        std::filesystem::create_directories(folder, ec);
-        // NOTE: `ShellExecuteW` returns a value above 32 on success, not a module handle.
-        if (ec || reinterpret_cast<INT_PTR>(::ShellExecuteW(npp, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-            NPPDOOM_LOG_WARN(L"couldn't open {}", folder.native());
-            ::MessageBoxW(npp, (NPPDOOM_NAME_WSTRING L" couldn't open " + folder.wstring()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
-        }
+        show_settings_dialog({
+            .dll_instance = _dll_instance,
+            .npp_hwnd = _npp_data._nppHandle,
+            .config_folder = get_config_folder(_npp_data._nppHandle),
+        });
     }
 
     void plugin::command_start_doom()
@@ -358,26 +358,28 @@ namespace nppdoom
         NPPDOOM_LOG_INFO("----- START DOOM!!");
 
         const HWND npp = _npp_data._nppHandle;
+        const plugin_config config = plugin_config::load_or_default(get_config_folder(npp));
         const std::filesystem::path plugin_folder = get_plugin_folder();
-        const iwad_search_folders iwad_folders{ get_config_folder(npp), plugin_folder };
         NPPDOOM_LOG_DEBUG(L"plugin folder = {}", plugin_folder.native());
 
         // Find the IWAD before opening a new tab, so a missing IWAD doesn't leave an empty tab.
-        std::optional<iwad_source> iwad;
-        // Show a clearer message than the generic one.
+        std::optional<iwad_source> target_iwad_source;
         try {
-            iwad = find_iwad(iwad_folders);
+            if (const std::filesystem::path file = config.get_selected_iwad_path(); !file.empty()) {
+                target_iwad_source = iwad_source::from_file(file);
+                if (!target_iwad_source) {
+                    NPPDOOM_LOG_WARN(L"{} isn't a readable IWAD, playing the built-in one", file.native());
+                }
+            }
+            if (!target_iwad_source) {
+                target_iwad_source = iwad_source::from_builtin();
+            }
         }
         catch (const std::exception& e) {
             NPPDOOM_LOG_WARN("IWAD setup failed: {}", e.what());
             ::MessageBoxW(npp, NPPDOOM_NAME_WSTRING L" couldn't prepare its IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
             return;
         }
-        if (!iwad) {
-            ::MessageBoxW(npp, NPPDOOM_NAME_WSTRING L" couldn't unpack its built-in IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
-            return;
-        }
-        NPPDOOM_LOG_INFO(L"IWAD = {}", iwad->get_name());
 
         /**
          * https://npp-user-manual.org/docs/plugin-communication/#2072nppm_menucommand
@@ -424,9 +426,9 @@ namespace nppdoom
                     .view_hwnd = *view_hwnd,
                     .canvas_buffer_id = canvas_buffer_id,
                     .engine_module_path = plugin_folder / "MJDOOM.dll",
-                    .engine_config_dir = iwad_folders.config / "mjdoom",
+                    .engine_config_dir = config.get_engine_config_folder(),
                 },
-                std::move(*iwad)
+                std::move(*target_iwad_source)
             );
         }
         catch (const std::exception& e) {
