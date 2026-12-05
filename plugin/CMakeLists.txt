@@ -44,6 +44,7 @@ target_sources(${TARGET_NAME} PRIVATE
     "vendor/npp/PluginInterface.h"
     "vendor/npp/Sci_Position.h"
     "vendor/npp/Scintilla.h"
+    "vendor/nlohmann/json.hpp"
 )
 
 target_compile_features(${TARGET_NAME} PRIVATE cxx_std_20)

@@ -61,3 +61,4 @@ install(FILES
     DESTINATION ${PLUGIN_INSTALL_DIR}/licenses/freedoom
 )
 install(FILES "plugin/vendor/miniz/LICENSE" DESTINATION ${PLUGIN_INSTALL_DIR}/licenses/miniz)
+install(FILES "plugin/vendor/nlohmann/LICENSE" DESTINATION ${PLUGIN_INSTALL_DIR}/licenses/nlohmann)
