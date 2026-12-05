@@ -1,21 +1,21 @@
 #pragma once
 #include "npp/PluginInterface.h"
-#include "doom_session.hh"
+#include "doom_player.hh"
 #include "exception_guard.hh"
 #include "iwad_source.hh"
 #include "key_router.hh"
+#include "play_target.hh"
+#include "plugin_config.hh"
 #include "utils.hh"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <chrono>
+#include <memory>
 #include <optional>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
-#include <utility>
 
 #include "nppdoom_version.h"
 
@@ -28,32 +28,12 @@ namespace nppdoom
         static constexpr int kNumOfCommands{ 4 };                                  // menu items, separators included
 
     private:
-        // A running DOOM session & tick timer.
-        struct doom_run final
-        {
-            static constexpr std::chrono::milliseconds kFrameInterval{ 30 };
-
-            doom_run(const doom_session::options& opts, iwad_source iwad)
-                : session{ opts, std::move(iwad) }
-                // An address makes the timer ID unique on the window.
-                , frame_timer{ opts.npp_hwnd, reinterpret_cast<UINT_PTR>(&session), kFrameInterval, &plugin::_frame_timer_proc }
-            {
-                if (!frame_timer) { throw std::runtime_error(NPPDOOM_NAME_STRING " couldn't start its frame timer."); }
-            }
-            doom_run(const doom_run&) = delete;
-            doom_run& operator=(const doom_run&) = delete;
-
-            doom_session session;
-            utils::scoped_timer frame_timer;    // after `session`, so it stops first
-        };
-
-    private:
         HINSTANCE _dll_instance{};
         ::NppData _npp_data{};                                // Notepad++ and Scintilla window handles
         std::array<::FuncItem, kNumOfCommands> _func_items{}; // the plugin menu, which Notepad++ keeps and writes command IDs into
         utils::unique_hook _key_hook;
-        key_router _key_router;                               // NOTE: outlives a run (a key can stay down after DOOM stops)
-        std::optional<doom_run> _run;
+        key_router _key_router;                               // NOTE: outlives the player (a key can stay down after DOOM stops)
+        std::optional<doom_player> _player;
         std::optional<std::wstring> _unreported_error;        // a caught failure with no DOOM running to report it
 
     private:
@@ -122,6 +102,15 @@ namespace nppdoom
             _func_items[index] = ::FuncItem{};
             return true;
         }
+
+        // Returns the selected IWAD, falling back to the built-in one, or `std::nullopt` after reporting.
+        std::optional<iwad_source> _prepare_iwad_source(const plugin_config& config);
+
+        // Throws `std::runtime_error` when Windows doesn't give the plugin folder.
+        player_settings _get_player_settings(const plugin_config& config) const;
+
+        // Starts DOOM in `target`. Returns `false` after reporting.
+        bool _start_player(std::unique_ptr<play_target> target, const player_settings& settings, iwad_source iwad);
 
     private:
         //

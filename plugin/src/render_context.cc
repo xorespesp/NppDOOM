@@ -132,51 +132,51 @@ namespace nppdoom
         };
 
         // Editor decorations that would draw over the frame, hidden while DOOM is shown.
-        // They are view settings, so other documents in the view share them.
+        // They are window settings, so other documents shown in the canvas window share them.
         class editor_decorations final
         {
         public:
             // Hides what is showing and saves it for the restore.
             // NOTE: One that is already hidden keeps its saved value, since a dark mode change restyles twice.
-            void hide(const npp_utils::sci_control& view)
+            void hide(const npp_utils::sci_control& editor)
             {
-                if (const sci::white_space ws = view.get_view_ws(); ws != sci::white_space::invisible) {
+                if (const sci::white_space ws = editor.get_view_ws(); ws != sci::white_space::invisible) {
                     _view_ws = ws;
-                    view.set_view_ws(sci::white_space::invisible);
+                    editor.set_view_ws(sci::white_space::invisible);
                 }
-                if (view.get_view_eol()) {
+                if (editor.get_view_eol()) {
                     _view_eol = true;
-                    view.set_view_eol(false);
+                    editor.set_view_eol(false);
                 }
-                if (const sci::edge_visual_style edge = view.get_edge_mode(); edge != sci::edge_visual_style::none) {
+                if (const sci::edge_visual_style edge = editor.get_edge_mode(); edge != sci::edge_visual_style::none) {
                     _edge_mode = edge;
-                    view.set_edge_mode(sci::edge_visual_style::none);
+                    editor.set_edge_mode(sci::edge_visual_style::none);
                 }
-                if (const sci::indent_view guides = view.get_indentation_guides(); guides != sci::indent_view::none) {
+                if (const sci::indent_view guides = editor.get_indentation_guides(); guides != sci::indent_view::none) {
                     _indentation_guides = guides;
-                    view.set_indentation_guides(sci::indent_view::none);
+                    editor.set_indentation_guides(sci::indent_view::none);
                 }
                 // The current line highlight draws over style backgrounds, even the true colour black.
                 // NOTE: It is on exactly when its element colour is set, so save the colour itself.
-                if (view.get_element_is_set(sci::element::caret_line_back)) {
-                    _caret_line_back = view.get_element_colour(sci::element::caret_line_back);
+                if (editor.get_element_is_set(sci::element::caret_line_back)) {
+                    _caret_line_back = editor.get_element_colour(sci::element::caret_line_back);
                     _caret_line_set = true;
-                    view.reset_element_colour(sci::element::caret_line_back);
+                    editor.reset_element_colour(sci::element::caret_line_back);
                 }
             }
 
             // Restores only what is still hidden. Notepad++ may have already set up the next document.
-            void restore(const npp_utils::sci_control& view)
+            void restore(const npp_utils::sci_control& editor)
             {
-                if (view.get_indentation_guides() == sci::indent_view::none) {
-                    view.set_indentation_guides(_indentation_guides);
+                if (editor.get_indentation_guides() == sci::indent_view::none) {
+                    editor.set_indentation_guides(_indentation_guides);
                 }
-                if (_caret_line_set && !view.get_element_is_set(sci::element::caret_line_back)) {
-                    view.set_element_colour(sci::element::caret_line_back, _caret_line_back);
+                if (_caret_line_set && !editor.get_element_is_set(sci::element::caret_line_back)) {
+                    editor.set_element_colour(sci::element::caret_line_back, _caret_line_back);
                 }
-                if (view.get_view_ws() == sci::white_space::invisible) { view.set_view_ws(_view_ws); }
-                if (!view.get_view_eol()) { view.set_view_eol(_view_eol); }
-                if (view.get_edge_mode() == sci::edge_visual_style::none) { view.set_edge_mode(_edge_mode); }
+                if (editor.get_view_ws() == sci::white_space::invisible) { editor.set_view_ws(_view_ws); }
+                if (!editor.get_view_eol()) { editor.set_view_eol(_view_eol); }
+                if (editor.get_edge_mode() == sci::edge_visual_style::none) { editor.set_edge_mode(_edge_mode); }
                 *this = {};
             }
 
@@ -195,30 +195,30 @@ namespace nppdoom
         class sci_page_layout_cache final
         {
         public:
-            void enable(const npp_utils::sci_control& view)
+            void enable(const npp_utils::sci_control& editor)
             {
                 if (_enabled) { return; }
-                _view_mode = view.get_layout_cache();
-                if (_view_mode < sci::line_cache::page) {
-                    view.set_layout_cache(sci::line_cache::page);
+                _org_mode = editor.get_layout_cache();
+                if (_org_mode < sci::line_cache::page) {
+                    editor.set_layout_cache(sci::line_cache::page);
                 }
                 _enabled = true;
                 NPPDOOM_LOG_DEBUG("layout cache {} -> {}"
-                    , static_cast<int>(_view_mode), static_cast<int>(view.get_layout_cache())
+                    , static_cast<int>(_org_mode), static_cast<int>(editor.get_layout_cache())
                 );
             }
 
-            // Back to the view's own cache mode.
-            void disable(const npp_utils::sci_control& view)
+            // Back to the canvas window's own cache mode.
+            void disable(const npp_utils::sci_control& editor)
             {
                 if (!_enabled) { return; }
-                view.set_layout_cache(_view_mode);
+                editor.set_layout_cache(_org_mode);
                 _enabled = false;
                 NPPDOOM_LOG_DEBUG("layout cache restored");
             }
 
         private:
-            sci::line_cache _view_mode{};
+            sci::line_cache _org_mode{};
             bool _enabled{ false };
         };
 
@@ -233,8 +233,8 @@ namespace nppdoom
         impl(const impl&) = delete;
         impl& operator=(const impl&) = delete;
 
-        // View
-        bool acquire(HWND view_hwnd, uintptr_t canvas_buffer_id);
+        // Canvas window
+        bool acquire(HWND canvas_sci_hwnd, uintptr_t npp_buffer_id);
         void release();
 
         void detach() { _editor.detach(); }
@@ -242,12 +242,9 @@ namespace nppdoom
         void pause();
         void resume();
 
-        bool is_canvas_visible() const { return _editor.is_attached() && _editor.get_doc_pointer() == _canvas_document; }
+        bool is_canvas_visible() const { return _editor.is_attached() && _editor.get_doc_pointer() == _canvas_sci_document; }
         
-        void reapply_view_settings();
-
-        HWND get_view_hwnd() const { return _editor.get_hwnd(); }
-        uintptr_t get_canvas_buffer_id() const { return _canvas_buffer_id; }
+        void reapply_canvas_settings();
 
         // Frames
         void present(const ::mj_frame_t& frame) noexcept;
@@ -296,9 +293,9 @@ namespace nppdoom
 
     private:
         const HWND _npp_hwnd;                              // Notepad++ main window
-        npp_utils::sci_control _editor;                    // the view DOOM runs in
-        uintptr_t _canvas_buffer_id{ 0 };
-        void* _canvas_document{ nullptr };                 // Scintilla document pointer
+        npp_utils::sci_control _editor;                    // the canvas window
+        uintptr_t _npp_buffer_id{ 0 };
+        void* _canvas_sci_document{ nullptr };             // Scintilla document pointer
         editor_decorations _decorations;
         sci_page_layout_cache _page_layout_cache;
         const int _block_indicator_id{ allocate_block_indicator_id(_npp_hwnd) };
@@ -308,7 +305,7 @@ namespace nppdoom
         bool _dark_background{ false };
         bool _highlight_styles_dark{ false };              // `_dark_background` the highlight styles were made for
 
-        // Text grid, fitted to the view at the current zoom.
+        // Text grid, fitted to the canvas window at the current zoom.
         grid_key _grid_key;
         int _cols{ 0 }, _rows{ 0 }, _stride{ 0 };          // `_stride` = `_cols` + '\n'
         std::vector<char> _text_frame_buffer;              // `_rows` * `_stride`
@@ -332,29 +329,29 @@ namespace nppdoom
 
 
     //
-    // View
+    // Canvas window
     //
 
     render_context::impl::~impl()
     {
-        kGlobalExceptionGuard.invoke("view restore", [this] { this->release(); });
+        kGlobalExceptionGuard.invoke("canvas restore", [this] { this->release(); });
     }
 
-    bool render_context::impl::acquire(const HWND view_hwnd, const uintptr_t canvas_buffer_id)
+    bool render_context::impl::acquire(const HWND canvas_sci_hwnd, const uintptr_t npp_buffer_id)
     {
-        _canvas_buffer_id = canvas_buffer_id;
-        _editor.attach(view_hwnd);
+        _npp_buffer_id = npp_buffer_id;
+        _editor.attach(canvas_sci_hwnd);
         // Turn off undo for the canvas, or every frame would add another undo step.
         _editor.set_undo_collection(false);
         _editor.empty_undo_buffer();
-        _canvas_document = _editor.get_doc_pointer();
+        _canvas_sci_document = _editor.get_doc_pointer();
 
         // Frames need `replace_target_minimal` (Notepad++ 8.4.8 and later), so try it with one space.
         _editor.target_whole_document();
         if (_editor.replace_target_minimal(" ") != 1) { return false; }
 
         this->_update_dark_background();
-        this->_ensure_grid(); // fits the grid to the view and writes a blank frame
+        this->_ensure_grid(); // fits the grid to the canvas window and writes a blank frame
         _decorations.hide(_editor);
         this->_update_status_bar();
         return true;
@@ -389,7 +386,7 @@ namespace nppdoom
         this->_update_status_bar(); // Notepad++ rewrote the field on the buffer switch
     }
 
-    void render_context::impl::reapply_view_settings()
+    void render_context::impl::reapply_canvas_settings()
     {
         _decorations.hide(_editor);     // Notepad++ shows some of them again
         this->_apply_render_mode_styles();
@@ -403,11 +400,11 @@ namespace nppdoom
 
     void render_context::impl::present(const ::mj_frame_t& frame) noexcept
     {
-        if (!this->is_canvas_visible()) { return; }   // another document is in the view, or the view was detached
-        // NOTE: Keep the handle, as the view can be detached mid-frame and `InvalidateRect(nullptr, ...)` repaints every window.
-        const HWND view = _editor.get_hwnd();
+        if (!this->is_canvas_visible()) { return; }   // another document is in the canvas window, or it was detached
+        // NOTE: Keep the handle, as the canvas window can be detached mid-frame and `InvalidateRect(nullptr, ...)` repaints every window.
+        const HWND canvas_sci_hwnd = _editor.get_hwnd();
         const steady_clock::time_point begin_tp = steady_clock::now();
-        ::SendMessageW(view, WM_SETREDRAW, FALSE, 0);
+        ::SendMessageW(canvas_sci_hwnd, WM_SETREDRAW, FALSE, 0);
         // NOTE: Every change notification reaches Notepad++ and all plugins, and plugins may widen the mask, so mask everything during the write.
         const sci::modification_flags org_event_mask = _editor.get_mod_event_mask();
         _editor.set_mod_event_mask(sci::modification_flags::none);
@@ -423,7 +420,7 @@ namespace nppdoom
             converted_tp = _applied_mode == render_mode::gbuffer
                 ? this->_draw_color_cells(frame)
                 : this->_draw_frame_text(frame);
-            // "Scroll beyond last line" still lets the view scroll past the frame.
+            // "Scroll beyond last line" still lets the canvas window scroll past the frame.
             if (_editor.get_first_visible_line() != 0) {
                 _editor.set_first_visible_line(0);
             }
@@ -432,9 +429,9 @@ namespace nppdoom
         _editor.set_read_only(true);
         _editor.set_mod_event_mask(org_event_mask);
         const steady_clock::time_point sci_tp = steady_clock::now();
-        ::SendMessageW(view, WM_SETREDRAW, TRUE, 0);
-        ::InvalidateRect(view, nullptr, FALSE);
-        ::UpdateWindow(view); // paint right away so its cost shows up in the stats
+        ::SendMessageW(canvas_sci_hwnd, WM_SETREDRAW, TRUE, 0);
+        ::InvalidateRect(canvas_sci_hwnd, nullptr, FALSE);
+        ::UpdateWindow(canvas_sci_hwnd); // paint right away so its cost shows up in the stats
         if (drawn) {
             kGlobalExceptionGuard.invoke("frame stats", [&] {
                 this->_accumulate_stats(begin_tp, setup_tp, converted_tp, sci_tp, steady_clock::now());
@@ -455,7 +452,7 @@ namespace nppdoom
     // Text grid
     //
 
-    // A grid over the text frame, or over another buffer with the same layout.
+    // A grid over the text frame, or over other bytes with the same layout.
     rasterizer::text_grid render_context::impl::_grid_with_document_layout(std::vector<char>& bytes) { return { _cols, _rows, _stride, bytes }; }
     rasterizer::text_grid render_context::impl::_text_frame_grid() { return this->_grid_with_document_layout(_text_frame_buffer); }
 
@@ -486,7 +483,7 @@ namespace nppdoom
         _editor.set_x_offset(0);
     }
 
-    // Fits a 4:3 grid into the view at the current zoom. Cheap when nothing changed.
+    // Fits a 4:3 grid into the canvas window at the current zoom. Cheap when nothing changed.
     void render_context::impl::_ensure_grid()
     {
         grid_key key;
@@ -543,7 +540,7 @@ namespace nppdoom
         _prev_cell_values.assign(static_cast<size_t>(_rows) * _cols, 0);
         this->_replace_whole_document();
 
-        NPPDOOM_LOG_DEBUG("text grid {} x {} (cell {:.2f} x {:.0f} px, zoom {}, view {} x {}, dark {:d})"
+        NPPDOOM_LOG_DEBUG("text grid {} x {} (cell {:.2f} x {:.0f} px, zoom {}, window {} x {}, dark {:d})"
             , _cols, _rows, cell_w, cell_h, key.zoom, key.client_w, key.client_h, _dark_background
         );
     }
@@ -553,10 +550,10 @@ namespace nppdoom
     // Canvas
     //
 
-    // Makes the canvas normal editable text again, if it is still in the view.
+    // Makes the canvas normal editable text again, if the canvas window still shows it.
     void render_context::impl::_release_canvas()
     {
-        if (_editor.get_doc_pointer() != _canvas_document) { return; }
+        if (_editor.get_doc_pointer() != _canvas_sci_document) { return; }
         _editor.set_read_only(false);
         // Undo back on, so later typing marks it modified and closing asks to save.
         _editor.set_undo_collection(true);
@@ -581,10 +578,10 @@ namespace nppdoom
             NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(text.c_str()));
     }
 
-    // Puts the status bar back to the language name if the canvas is still shown.
+    // Puts the status bar back to the language name if DOOM's Notepad++ buffer is still the active one.
     void render_context::impl::_restore_status_bar() const
     {
-        if (static_cast<uintptr_t>(::SendMessageW(_npp_hwnd, NPPM_GETCURRENTBUFFERID, 0, 0)) != _canvas_buffer_id) { return; }
+        if (static_cast<uintptr_t>(::SendMessageW(_npp_hwnd, NPPM_GETCURRENTBUFFERID, 0, 0)) != _npp_buffer_id) { return; }
         const std::wstring desc = npp_utils::get_current_language_description(_npp_hwnd);
         ::SendMessageW(_npp_hwnd,
             NPPM_SETSTATUSBAR, STATUSBAR_DOC_TYPE, reinterpret_cast<LPARAM>(desc.c_str()));
@@ -930,15 +927,13 @@ namespace nppdoom
     render_context::render_context(const HWND npp_hwnd) : _impl{ std::make_unique<impl>(npp_hwnd) } {}
     render_context::~render_context() = default;
 
-    bool render_context::acquire(const HWND view_hwnd, const uintptr_t canvas_buffer_id) { return _impl->acquire(view_hwnd, canvas_buffer_id); }
+    bool render_context::acquire(const HWND canvas_sci_hwnd, const uintptr_t npp_buffer_id) { return _impl->acquire(canvas_sci_hwnd, npp_buffer_id); }
     void render_context::release() { _impl->release(); }
     void render_context::detach() { _impl->detach(); }
     void render_context::pause() { _impl->pause(); }
     void render_context::resume() { _impl->resume(); }
     bool render_context::is_canvas_visible() const { return _impl->is_canvas_visible(); }
-    void render_context::reapply_view_settings() { _impl->reapply_view_settings(); }
-    HWND render_context::get_view_hwnd() const { return _impl->get_view_hwnd(); }
-    uintptr_t render_context::get_canvas_buffer_id() const { return _impl->get_canvas_buffer_id(); }
+    void render_context::reapply_canvas_settings() { _impl->reapply_canvas_settings(); }
 
     void render_context::present(const ::mj_frame_t& frame) noexcept { _impl->present(frame); }
     void render_context::cycle_render_mode(const int step) { _impl->cycle_render_mode(step); }

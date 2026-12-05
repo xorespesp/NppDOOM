@@ -6,18 +6,18 @@
 
 namespace nppdoom
 {
-    class doom_session;
+    class doom_player;
 
     // Sends each key stroke (a press and its release) to Notepad++, DOOM, or nowhere.
     // DOOM always gets the release of a key it got the press of, wherever the focus is by then.
     class key_router final
     {
     public:
-        // Returns `true` to block the key. `doom` is null while DOOM isn't running.
-        bool process_key_event(DWORD vk, bool released, bool repeated, doom_session* doom);
+        // Returns `true` to block the key. `player` is null while DOOM isn't running.
+        bool process_key_event(DWORD vk, bool released, bool repeated, doom_player* player);
 
         // Releases DOOM's held keys in the engine and ignores the rest of their strokes.
-        void drop_doom_strokes(doom_session& doom);
+        void drop_doom_strokes(doom_player& player);
 
     private:
         enum class route : uint8_t {

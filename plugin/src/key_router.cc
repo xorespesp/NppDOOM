@@ -1,5 +1,5 @@
 #include "key_router.hh"
-#include "doom_session.hh"
+#include "doom_player.hh"
 #include "mjdoom/mjdoom.h"
 #include "sci_control.hh"
 #include "utils.hh"
@@ -64,7 +64,7 @@ namespace nppdoom
 
     } // namespace
 
-    bool key_router::process_key_event(const DWORD vk, const bool released, const bool repeated, doom_session* const doom)
+    bool key_router::process_key_event(const DWORD vk, const bool released, const bool repeated, doom_player* const player)
     {
         const size_t i = vk & 0xFF;
 
@@ -74,7 +74,7 @@ namespace nppdoom
             _routes[i] = route::notepad;    // a fresh press starts a new stroke
         }
 
-        const bool doom_focused = doom && doom->is_focused();
+        const bool doom_focused = player && player->is_focused();
 
         if (released) {
             if (_routes[i] != route::doom) { return false; }
@@ -82,7 +82,7 @@ namespace nppdoom
             _routes[i] = route::notepad;
             const int key = std::exchange(_keys[i], 0);
             // Several keys can send the same engine key, so release it only when none of them is still down.
-            if (doom && !this->_doom_holds(key)) { doom->post_key(key, 0, false); }
+            if (player && !this->_doom_holds(key)) { player->post_key(key, 0, false); }
             return doom_focused;
         }
 
@@ -94,21 +94,21 @@ namespace nppdoom
             _routes[i] = route::doom;
             _keys[i] = *key;
             const std::optional<wchar_t> ch = utils::vk_to_unshifted_char(vk);
-            doom->post_key(*key, (ch && *ch >= L' ' && *ch < 0x7F) ? *ch : 0, true);    // DOOM knows printable ASCII only
+            player->post_key(*key, (ch && *ch >= L' ' && *ch < 0x7F) ? *ch : 0, true);    // DOOM knows printable ASCII only
             return true;
         }
         switch (vk) {
-        case VK_OEM_PERIOD: if (!repeated) { doom->cycle_render_mode(1); } return true;
-        case VK_OEM_COMMA:  if (!repeated) { doom->cycle_render_mode(-1); } return true;
+        case VK_OEM_PERIOD: if (!repeated) { player->cycle_render_mode(1); } return true;
+        case VK_OEM_COMMA:  if (!repeated) { player->cycle_render_mode(-1); } return true;
         default:            return npp_utils::sci::is_editing_key(vk);    // block keys that would edit the canvas or move its caret
         }
     }
 
-    void key_router::drop_doom_strokes(doom_session& doom)
+    void key_router::drop_doom_strokes(doom_player& player)
     {
         for (size_t i = 0; i < _routes.size(); ++i) {
             if (_routes[i] != route::doom) { continue; }
-            doom.post_key(std::exchange(_keys[i], 0), 0, false);
+            player.post_key(std::exchange(_keys[i], 0), 0, false);
             _routes[i] = route::dropped;
         }
     }

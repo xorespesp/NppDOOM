@@ -1,18 +1,19 @@
 #include "plugin.hh"
-#include "npp/menuCmdID.h"
 #include "about_dialog.hh"
-#include "doom_session.hh"
+#include "doom_player.hh"
 #include "exception_guard.hh"
 #include "iwad_source.hh"
 #include "key_router.hh"
 #include "logger.hh"
 #include "npp_utils.hh"
+#include "play_target.hh"
 #include "plugin_config.hh"
 #include "settings_dialog.hh"
 #include "utils.hh"
 
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -24,9 +25,9 @@ namespace nppdoom
 {
     namespace
     {
-        std::filesystem::path get_config_folder(const HWND npp)
+        std::filesystem::path get_config_folder(const HWND npp_hwnd)
         {
-            return npp_utils::get_plugins_config_dir(npp) / NPPDOOM_NAME_WSTRING;
+            return npp_utils::get_plugins_config_dir(npp_hwnd) / NPPDOOM_NAME_WSTRING;
         }
 
         std::filesystem::path get_plugin_folder()
@@ -44,7 +45,7 @@ namespace nppdoom
         plugin& self = instance();
         self._unreported_error.reset();
         kGlobalExceptionGuard.invoke("menu command", [&self] { (self.*Command)(); });
-        if (self._run && self._run->session.stop_requested()) {
+        if (self._player && self._player->stop_requested()) {
             kGlobalExceptionGuard.invoke("menu command", [&self] { self.command_stop_doom(); });
         }
         if (self._unreported_error) {
@@ -77,8 +78,8 @@ namespace nppdoom
             const bool is_key_released = (key_flags & KF_UP) == KF_UP;             // set on keyup
 
             plugin& self = instance();
-            doom_session* const session = self._run ? &self._run->session : nullptr;
-            const bool handled = self._key_router.process_key_event(vk, is_key_released, was_key_down, session);
+            doom_player* const player = self._player ? &*self._player : nullptr;
+            const bool handled = self._key_router.process_key_event(vk, is_key_released, was_key_down, player);
 
             if (handled)
             {
@@ -106,18 +107,18 @@ namespace nppdoom
     {
         kGlobalExceptionGuard.invoke("frame timer", [] {
             plugin& self = instance();
-            if (!self._run) { return; }
-            doom_session& session = self._run->session;
+            if (!self._player) { return; }
+            doom_player& player = *self._player;
             // An exception guard asked for a stop. Do it even while paused.
-            if (session.stop_requested()) {
+            if (player.stop_requested()) {
                 self.command_stop_doom();
                 return;
             }
             // Release DOOM's keys when it loses focus, so auto-repeat doesn't reach a menu or another window.
-            if (!session.is_focused()) {
-                self._key_router.drop_doom_strokes(session);
+            if (!player.is_focused()) {
+                self._key_router.drop_doom_strokes(player);
             }
-            if (!session.tick()) {
+            if (!player.tick()) {
                 // DOOM quit, or a stop was requested.
                 self.command_stop_doom();
             }
@@ -153,13 +154,13 @@ namespace nppdoom
         NPPDOOM_LOG_DEBUG("{} ENTER", __func__);
 
         _key_hook.reset();
-        if (!_run) { return; }
+        if (!_player) { return; }
         
-        _run->session.detach_view(); // Notepad++ is about to destroy its views, maybe while a tick is still drawing into one.
-        if (_run->session.try_stop()) {
-            _run.reset();
+        _player->detach_canvas();    // Notepad++ is about to destroy its views, maybe while a tick is still drawing into one.
+        if (_player->try_stop()) {
+            _player.reset();
         } else {
-            _run->session.request_stop();      // inside a tick or another stop, the reset would destroy the session under it
+            _player->request_stop();     // inside a tick or another stop, the reset would destroy the session under it
         }
     }
 
@@ -186,19 +187,19 @@ namespace nppdoom
              **/
 
             const HWND npp_hwnd = static_cast<HWND>(notify.nmhdr.hwndFrom);
-            const uintptr_t buffer_id = static_cast<uintptr_t>(notify.nmhdr.idFrom);
+            const uintptr_t npp_buffer_id = static_cast<uintptr_t>(notify.nmhdr.idFrom);
 
             NPPDOOM_LOG_DEBUG("\tNPPN_BUFFERACTIVATED (BufferID {:X}, NppHwnd {})"
-                , buffer_id
+                , npp_buffer_id
                 , static_cast<const void*>(npp_hwnd)
             );
 
-            if (_run) {
-                if (_run->session.get_canvas_buffer_id() == buffer_id) {
-                    _run->session.resume();
+            if (_player) {
+                _player->on_npp_buffer_activated(npp_buffer_id);
+                if (_player->is_shown()) {
+                    this->command_resume_doom();
                 } else {
-                    _key_router.drop_doom_strokes(_run->session);
-                    _run->session.pause();
+                    this->command_pause_doom();
                 }
             }
 
@@ -224,14 +225,14 @@ namespace nppdoom
              **/
 
             const HWND npp_hwnd = static_cast<HWND>(notify.nmhdr.hwndFrom);
-            const uintptr_t buffer_id = static_cast<uintptr_t>(notify.nmhdr.idFrom);
+            const uintptr_t npp_buffer_id = static_cast<uintptr_t>(notify.nmhdr.idFrom);
 
             NPPDOOM_LOG_DEBUG("\tNPPN_FILECLOSED (BufferID {:X}, NppHwnd {})"
-                , buffer_id
+                , npp_buffer_id
                 , static_cast<const void*>(npp_hwnd)
             );
 
-            if (_run && _run->session.get_canvas_buffer_id() == buffer_id) {
+            if (_player && _player->get_npp_buffer_id() == npp_buffer_id) {
                 this->command_stop_doom();
             }
 
@@ -241,8 +242,8 @@ namespace nppdoom
         case NPPN_WORDSTYLESUPDATED:
         case NPPN_DARKMODECHANGED:
         {
-            if (_run) {
-                _run->session.reapply_view_settings();
+            if (_player) {
+                _player->on_npp_view_restyled();
             }
             break;
         }
@@ -269,119 +270,88 @@ namespace nppdoom
         });
     }
 
+    std::optional<iwad_source> plugin::_prepare_iwad_source(const plugin_config& config)
+    {
+        try {
+            if (const std::filesystem::path file = config.get_selected_iwad_path(); !file.empty()) {
+                if (std::optional<iwad_source> selected = iwad_source::from_file(file)) { return selected; }
+                NPPDOOM_LOG_WARN(L"{} isn't a readable IWAD, playing the built-in one", file.native());
+            }
+            return iwad_source::from_builtin();
+        }
+        catch (const std::exception& e) {
+            NPPDOOM_LOG_WARN("IWAD setup failed: {}", e.what());
+            ::MessageBoxW(_npp_data._nppHandle, NPPDOOM_NAME_WSTRING L" couldn't prepare its IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
+            return std::nullopt;
+        }
+    }
+
+    player_settings plugin::_get_player_settings(const plugin_config& config) const
+    {
+        const std::filesystem::path plugin_folder = get_plugin_folder();
+        NPPDOOM_LOG_DEBUG(L"plugin folder = {}", plugin_folder.native());
+        return {
+            .npp_hwnd = _npp_data._nppHandle,
+            .engine_module_path = plugin_folder / "MJDOOM.dll",
+            .engine_config_dir = config.get_engine_config_folder(),
+        };
+    }
+
+    bool plugin::_start_player(std::unique_ptr<play_target> target, const player_settings& settings, iwad_source iwad)
+    {
+        try {
+            _player.emplace(std::move(target), settings, std::move(iwad), &plugin::_frame_timer_proc);
+            return true;
+        }
+        catch (const std::exception& e) {
+            NPPDOOM_LOG_WARN("DOOM failed to start: {}", e.what());
+            ::MessageBoxW(_npp_data._nppHandle, utils::string::ansi_to_wide(e.what()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
+            return false;
+        }
+    }
+
     void plugin::command_start_doom()
     {
         // Only one DOOM runs at a time, so show its tab instead. (`NPPN_BUFFERACTIVATED` then resumes it)
-        const bool is_already_running = _run.has_value();
+        const bool is_already_running = _player.has_value();
         if (is_already_running) {
-            const doom_session& session = _run->session;
-            const bool is_tab_shown = npp_utils::activate_buffer(
-                _npp_data._nppHandle, 
-                session.get_canvas_buffer_id(), 
-                session.get_view_hwnd() == _npp_data._scintillaSecondHandle ? SUB_VIEW : MAIN_VIEW // canvas_view
-            );
-            if (!is_tab_shown) {
-                NPPDOOM_LOG_WARN("no tab holds the DOOM canvas");
+            if (!_player->bring_to_front()) {
+                NPPDOOM_LOG_WARN("no tab holds npp buffer");
             }
             return;
         }
 
         NPPDOOM_LOG_INFO("----- START DOOM!!");
 
-        const HWND npp = _npp_data._nppHandle;
-        const plugin_config config = plugin_config::load_or_default(get_config_folder(npp));
-        const std::filesystem::path plugin_folder = get_plugin_folder();
-        NPPDOOM_LOG_DEBUG(L"plugin folder = {}", plugin_folder.native());
+        const plugin_config config = plugin_config::load_or_default(get_config_folder(_npp_data._nppHandle));
 
-        // Find the IWAD before opening a new tab, so a missing IWAD doesn't leave an empty tab.
-        std::optional<iwad_source> target_iwad_source;
-        try {
-            if (const std::filesystem::path file = config.get_selected_iwad_path(); !file.empty()) {
-                target_iwad_source = iwad_source::from_file(file);
-                if (!target_iwad_source) {
-                    NPPDOOM_LOG_WARN(L"{} isn't a readable IWAD, playing the built-in one", file.native());
-                }
-            }
-            if (!target_iwad_source) {
-                target_iwad_source = iwad_source::from_builtin();
-            }
-        }
-        catch (const std::exception& e) {
-            NPPDOOM_LOG_WARN("IWAD setup failed: {}", e.what());
-            ::MessageBoxW(npp, NPPDOOM_NAME_WSTRING L" couldn't prepare its IWAD.", kPluginName.data(), MB_OK | MB_ICONERROR);
-            return;
-        }
+        // Prepare the IWAD and the settings before opening a new tab, so a failure doesn't leave an empty tab.
+        std::optional<iwad_source> target_iwad_source = this->_prepare_iwad_source(config);
+        if (!target_iwad_source) { return; }
+        const player_settings settings = this->_get_player_settings(config);
 
-        /**
-         * https://npp-user-manual.org/docs/plugin-communication/#2072nppm_menucommand
-         * [2072] NPPM_MENUCOMMAND
-         * Calls all possible Notepad++ menu commands.
-         *
-         * Parameters:
-         *
-         * wParam [in]    int, must be zero.
-         * lParam [in]    int commandID, see menuCmdID.h for all possible values.
-         * Return value:  Returns True
-         **/
-        ::SendMessageW(npp, NPPM_MENUCOMMAND, 0, IDM_FILE_NEW);
-
-        // https://npp-user-manual.org/docs/plugin-communication/#2084nppm_getcurrentbufferid
-        const uintptr_t canvas_buffer_id = static_cast<uintptr_t>(::SendMessageW(npp, NPPM_GETCURRENTBUFFERID, 0, 0));
-
-        /**
-         * https://npp-user-manual.org/docs/plugin-communication/#2139nppm_setuntitledname
-         * [2139] NPPM_SETUNTITLEDNAME
-         * Rename the tab name for an untitled tab.
-         *
-         * Parameters:
-         *
-         * wParam [in]    UINT_PTR id - BufferID of the tab.
-         * lParam [in]    wchar_t* newName - the desired new name of the tab
-         * Return value:  Return TRUE upon success; FALSE upon failure
-         **/
-        // Name the tab. `NPPM_SETUNTITLEDNAME` needs Notepad++ 8.6.8 or later.
-        if (!::SendMessageW(npp, NPPM_SETUNTITLEDNAME, static_cast<WPARAM>(canvas_buffer_id), reinterpret_cast<LPARAM>(NPPDOOM_NAME_WSTRING))) {
-            NPPDOOM_LOG_DEBUG("NPPM_SETUNTITLEDNAME failed, tab keeps its default name");
-        }
-
-        const std::optional<HWND> view_hwnd = npp_utils::get_current_scintilla_hwnd(_npp_data);
-        if (!view_hwnd) {
-            NPPDOOM_LOG_WARN("NPPM_GETCURRENTSCINTILLA failed");
-            return;
-        }
-
-        try {
-            _run.emplace(
-                doom_session::options{
-                    .npp_hwnd = npp,
-                    .view_hwnd = *view_hwnd,
-                    .canvas_buffer_id = canvas_buffer_id,
-                    .engine_module_path = plugin_folder / "MJDOOM.dll",
-                    .engine_config_dir = config.get_engine_config_folder(),
-                },
-                std::move(*target_iwad_source)
-            );
-        }
-        catch (const std::exception& e) {
-            NPPDOOM_LOG_WARN("DOOM failed to start: {}", e.what());
-            ::MessageBoxW(npp, utils::string::ansi_to_wide(e.what()).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
-            return;
-        }
+        std::unique_ptr<play_target> new_target = new_tab_target::open(_npp_data);
+        if (!new_target) { return; }
+        this->_start_player(
+            std::move(new_target), 
+            settings, 
+            std::move(*target_iwad_source)
+        );
     }
 
     void plugin::command_stop_doom()
     {
-        if (!_run) { return; }
-        doom_session& session = _run->session;
+        if (!_player) { return; }
+        doom_player& player = *_player;
         // Inside a tick or another stop, the session can't be destroyed yet, so the stop finishes after that one returns.
-        if (!session.try_stop()) {
-            session.request_stop();
+        if (!player.try_stop()) {
+            player.request_stop();
             return;
         }
         NPPDOOM_LOG_INFO("----- STOP DOOM!!");
-        kGlobalExceptionGuard.invoke("stop", [this, &session] { _key_router.drop_doom_strokes(session); });
-        const std::optional<std::wstring> stop_error = session.take_error();
-        _run.reset();
+        kGlobalExceptionGuard.invoke("stop", [this, &player] { _key_router.drop_doom_strokes(player); });
+        const std::optional<std::wstring> stop_error = player.take_error();
+        _player.reset();
         // NOTE: Show the error only after cleanup. (the message box runs a message loop that must not reach a half-stopped DOOM)
         if (stop_error) {
             ::MessageBoxW(_npp_data._nppHandle, (L"DOOM stopped with an error.\n\n" + *stop_error).c_str(), kPluginName.data(), MB_OK | MB_ICONERROR);
@@ -390,14 +360,14 @@ namespace nppdoom
 
     void plugin::command_pause_doom()
     {
-        if (!_run) { return; }
-        _key_router.drop_doom_strokes(_run->session);
-        _run->session.pause();
+        if (!_player) { return; }
+        _key_router.drop_doom_strokes(*_player);
+        _player->pause();
     }
 
     void plugin::command_resume_doom()
     {
-        if (_run) { _run->session.resume(); }
+        if (_player) { _player->resume(); }
     }
 
     void plugin::command_about()
@@ -414,11 +384,11 @@ namespace nppdoom
     void global_exception_guard_handler(const std::string_view where, const std::string_view what) noexcept
     {
         plugin& self = plugin::instance();
-        if (self._run) { self._run->session.request_stop(); }
+        if (self._player) { self._player->request_stop(); }
         try {
             std::wstring reason = std::format(L"Plugin error in {}: {}", utils::string::ansi_to_wide(where), utils::string::ansi_to_wide(what));
-            if (!self._run) { self._unreported_error = std::move(reason); }
-            else { self._run->session.request_stop(std::move(reason)); }
+            if (!self._player) { self._unreported_error = std::move(reason); }
+            else { self._player->request_stop(std::move(reason)); }
         }
         catch (...) {}
     }

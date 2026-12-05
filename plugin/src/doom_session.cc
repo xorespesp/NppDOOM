@@ -89,14 +89,14 @@ namespace nppdoom
         }
 
         //
-        // View
+        // Canvas window
         //
         {
-            if (!_render_ctx.acquire(opts.view_hwnd, opts.canvas_buffer_id)) {
+            if (!_render_ctx.acquire(opts.canvas_sci_hwnd, opts.npp_buffer_id)) {
                 NPPDOOM_LOG_WARN("SCI_REPLACETARGETMINIMAL unsupported, Notepad++ too old");
                 throw std::runtime_error{ NPPDOOM_NAME_STRING " needs Notepad++ 8.4.8 or later." };
             }
-            NPPDOOM_LOG_DEBUG("canvas buffer {:X}, view {}", opts.canvas_buffer_id, static_cast<const void*>(opts.view_hwnd));
+            NPPDOOM_LOG_DEBUG("npp buffer {:X}, canvas window {}", opts.npp_buffer_id, static_cast<const void*>(opts.canvas_sci_hwnd));
         }
 
         //
@@ -180,7 +180,7 @@ namespace nppdoom
     void doom_session::resume()
     {
         if (!_paused || _stopped) { return; }
-        // NOTE: Stay paused while the view shows another buffer, as when the canvas was moved or cloned to the other view.
+        // NOTE: Stay paused while the canvas window shows another document, as when the canvas was moved or cloned to the other Notepad++ view.
         if (!_render_ctx.is_canvas_visible()) { return; }
         NPPDOOM_LOG_DEBUG("----- RESUME DOOM!!");
         _paused = false;
@@ -191,13 +191,6 @@ namespace nppdoom
     // Input
     //
 
-    bool doom_session::is_focused() const
-    {
-        if (_paused || ::GetFocus() != _render_ctx.get_view_hwnd()) { return false; }
-        // NOTE: Menus and window moves read keys while the view keeps the focus.
-        return !utils::is_menu_active() && !utils::is_window_moving_or_sizing();
-    }
-
     void doom_session::post_key(const int key, const int ch, const bool pressed)
     {
         _post_key_fn(pressed ? 1 : 0, key, ch);
@@ -207,11 +200,11 @@ namespace nppdoom
     // Rendering
     //
 
-    void doom_session::reapply_view_settings()
+    void doom_session::reapply_canvas_settings()
     {
-        // A paused DOOM sets the view up again on resume anyway.
+        // A paused DOOM sets the canvas window up again on resume anyway.
         if (_paused) { return; }
-        _render_ctx.reapply_view_settings();
+        _render_ctx.reapply_canvas_settings();
     }
 
 } // namespace

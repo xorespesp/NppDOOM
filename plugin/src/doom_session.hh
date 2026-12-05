@@ -23,8 +23,8 @@ namespace nppdoom
         struct options final
         {
             HWND npp_hwnd{ nullptr };                   // Notepad++ main window
-            HWND view_hwnd{ nullptr };                  // Scintilla view showing the canvas
-            uintptr_t canvas_buffer_id{ 0 };            // new empty Notepad++ buffer DOOM draws in
+            HWND canvas_sci_hwnd{ nullptr };            // Scintilla window that shows the canvas
+            uintptr_t npp_buffer_id{ 0 };               // Notepad++ buffer DOOM plays in
             std::filesystem::path engine_module_path;   // MJDOOM.dll
             std::filesystem::path engine_config_dir;    // engine settings and saves
         };
@@ -34,18 +34,18 @@ namespace nppdoom
         // Lifetime
         //
         
-        // Loads a fresh engine and starts DOOM in the view.
-        // (On failure the view is back to normal editing, and it throws `std::runtime_error`)
+        // Loads a fresh engine and starts DOOM in the canvas window.
+        // (On failure the canvas window is back to normal editing, and it throws `std::runtime_error`)
         doom_session(options opts, iwad_source target_iwad_source);
         doom_session(const doom_session&) = delete;
         doom_session& operator=(const doom_session&) = delete;
 
-        // Stops DOOM and returns the view to normal editing. The engine unloads when the session is destroyed.
+        // Stops DOOM and returns the canvas window to normal editing. The engine unloads when the session is destroyed.
         // Does nothing and returns `false` inside a tick or another stop.
         [[nodiscard]] bool try_stop() noexcept;
 
-        // Stops using the view without restoring it, for when Notepad++ is closing its windows.
-        void detach_view() noexcept { _render_ctx.detach(); }
+        // Stops using the canvas window without restoring it, for when Notepad++ is closing its windows.
+        void detach_canvas() noexcept { _render_ctx.detach(); }
 
         // Asks for a stop outside the tick. `tick` returns `false` from then on, and the first reason becomes the stop's error.
         void request_stop(std::wstring reason = {}) noexcept;
@@ -67,13 +67,13 @@ namespace nppdoom
 
         void pause();
         void resume();
+        bool is_paused() const noexcept { return _paused; }
 
 
         //
         // Input
         //
         
-        bool is_focused() const;
         void post_key(int key, int ch, bool pressed);
 
 
@@ -81,18 +81,15 @@ namespace nppdoom
         // Rendering
         //
         
-        HWND get_view_hwnd() const { return _render_ctx.get_view_hwnd(); }
-        uintptr_t get_canvas_buffer_id() const { return _render_ctx.get_canvas_buffer_id(); }
-
-        // Sets the view up again after Notepad++ restyles it.
-        void reapply_view_settings();
+        // Applies DOOM's styles and settings to the canvas window again, after it was restyled.
+        void reapply_canvas_settings();
 
         void cycle_render_mode(const int step) { _render_ctx.cycle_render_mode(step); }
 
     private:
         std::atomic_bool _paused{ true }; // no engine ticks
         bool _in_tick{ false };           // the engine is on the stack
-        bool _releasing{ false };         // `try_stop` is restoring the view
+        bool _releasing{ false };         // `try_stop` is restoring the canvas window
         bool _stop_requested{ false };
         bool _stopped{ false };
 

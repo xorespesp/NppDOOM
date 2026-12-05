@@ -82,7 +82,7 @@ namespace nppdoom::npp_utils
         sci::position get_length() const noexcept { return this->_send(SCI_GETLENGTH); }
         void* get_doc_pointer() const noexcept { return reinterpret_cast<void*>(this->_send(SCI_GETDOCPOINTER)); }
         void set_read_only(const bool read_only) const noexcept { this->_send(SCI_SETREADONLY, read_only); }
-        // Belongs to the document, not the view.
+        // Belongs to the document, not the window.
         void set_undo_collection(const bool collect_undo) const noexcept { this->_send(SCI_SETUNDOCOLLECTION, collect_undo); }
         void empty_undo_buffer() const noexcept { this->_send(SCI_EMPTYUNDOBUFFER); }
         sci::modification_flags get_mod_event_mask() const noexcept { return static_cast<sci::modification_flags>(this->_send(SCI_GETMODEVENTMASK)); }
@@ -103,7 +103,7 @@ namespace nppdoom::npp_utils
 
         //
         // Styling
-        // Styles belong to the view, shared by every document in it.
+        // Style definitions belong to the window, shared by every document in it.
         //
         void start_styling(const sci::position start) const noexcept { this->_send(SCI_STARTSTYLING, static_cast<::uptr_t>(start)); }
         // NOTE: Style bytes are read unsigned, so styles above 127 work.
@@ -138,8 +138,8 @@ namespace nppdoom::npp_utils
         void indic_set_under(const int indicator, const bool under) const noexcept { this->_send(SCI_INDICSETUNDER, static_cast<::uptr_t>(indicator), under); }
 
         //
-        // View decorations
-        // Shared by every document in the view.
+        // Window decorations
+        // Shared by every document in the window.
         //
         sci::white_space get_view_ws() const noexcept { return static_cast<sci::white_space>(this->_send(SCI_GETVIEWWS)); }
         void set_view_ws(const sci::white_space view_ws) const noexcept { this->_send(SCI_SETVIEWWS, static_cast<::uptr_t>(view_ws)); }

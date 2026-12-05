@@ -17,37 +17,34 @@ namespace nppdoom
 
 
         //
-        // View
+        // Canvas window
         //
 
-        // Takes the new canvas over in `view_hwnd`. `false` when its Scintilla can't write frames.
-        bool acquire(HWND view_hwnd, uintptr_t canvas_buffer_id);
+        // Takes the new canvas over in `canvas_sci_hwnd`. `false` when its Scintilla can't write frames.
+        bool acquire(HWND canvas_sci_hwnd, uintptr_t npp_buffer_id);
 
-        // Returns the view to normal editing.
+        // Returns the canvas window to normal editing.
         void release();
 
-        // Stops using the view without restoring it, for when Notepad++ is closing its windows.
+        // Stops using the canvas window without restoring it, for when Notepad++ is closing its windows.
         void detach();
 
-        // Gives the view its editor settings back until `resume`.
+        // Gives the canvas window its editor settings back until `resume`.
         void pause();
         void resume();
 
-        // Whether the view is showing the canvas.
+        // Whether the canvas window is showing the canvas.
         bool is_canvas_visible() const;
 
-        // Sets the view up again after Notepad++ restyles it.
-        void reapply_view_settings();
-
-        HWND get_view_hwnd() const;
-        uintptr_t get_canvas_buffer_id() const;
+        // Applies DOOM's styles and settings to the canvas window again, after it was restyled.
+        void reapply_canvas_settings();
 
 
         //
         // Frames
         //
 
-        // Draws the frame while the view shows the canvas.
+        // Draws the frame while the canvas window shows the canvas.
         void present(const ::mj_frame_t& frame) noexcept;
 
         void cycle_render_mode(int step);
