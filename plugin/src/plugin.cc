@@ -53,6 +53,21 @@ namespace nppdoom
                 ::SetDlgItemTextW(dialog, IDC_ABOUT_BUILD, L"Build time: " __DATE__ L", " __TIME__);
                 center_syslink(dialog, IDC_ABOUT_HOMEPAGE);
                 center_syslink(dialog, IDC_ABOUT_LICENSE);
+                /**
+                 * https://npp-user-manual.org/docs/plugin-communication/#2136nppm_darkmodesubclassandtheme
+                 * [2136] NPPM_DARKMODESUBCLASSANDTHEME
+                 * Add support for generic dark mode.
+                 *
+                 * Parameters:
+                 *
+                 * wParam [in]    ULONG dmFlags : values in namespace NppDarkMode
+                 *                  dmfInit           Standard flags for main parent after its children are initialized.
+                 *                  dmfHandleChange   Standard flags for main parent usually used in NPPN_DARKMODECHANGED.
+                 * lParam [in]    HWND pluginWindowHandle,
+                 * Return value:  Returns succesful combinations of flags.
+                 *
+                 * It is important for the message to be sent after controls are initialized, otherwise it may not affect all controls correctly.
+                 **/
                 // Takes Notepad++'s dark mode. Versions without this message leave the dialog light.
                 // NOTE: `lparam` of `WM_INITDIALOG` is the Notepad++ window.
                 ::SendMessageW(reinterpret_cast<HWND>(lparam), NPPM_DARKMODESUBCLASSANDTHEME,
@@ -223,9 +238,17 @@ namespace nppdoom
         switch (notify.nmhdr.code) {
         case NPPN_BUFFERACTIVATED:
         {
-            // https://npp-user-manual.org/docs/plugin-communication/#1010-nppn-bufferactivated
-            // nmhdr.hwndFrom:   hwndNpp
-            // nmhdr.idFrom:     BufferID
+            /**
+             * https://npp-user-manual.org/docs/plugin-communication/#1010nppn_bufferactivated
+             * [1010] NPPN_BUFFERACTIVATED
+             * To notify plugins that a buffer was activated (put to foreground).
+             *
+             * Fields:
+             *
+             * code:          NPPN_BUFFERACTIVATED
+             * hwndFrom:      hwndNpp
+             * idFrom:        BufferID
+             **/
 
             const HWND npp_hwnd = static_cast<HWND>(notify.nmhdr.hwndFrom);
             const uintptr_t buffer_id = static_cast<uintptr_t>(notify.nmhdr.idFrom);
@@ -248,9 +271,22 @@ namespace nppdoom
         }
         case NPPN_FILECLOSED:
         {
-            // https://npp-user-manual.org/docs/plugin-communication/#1005-nppn-fileclosed
-            // nmhdr.hwndFrom:   hwndNpp
-            // nmhdr.idFrom:     BufferID
+            /**
+             * https://npp-user-manual.org/docs/plugin-communication/#1005nppn_fileclosed
+             * [1005] NPPN_FILECLOSED
+             * To notify plugins that the file that used to be referenced by BufferID has been closed
+             *
+             * Fields:
+             *
+             * code:          NPPN_FILECLOSED
+             * hwndFrom:      hwndNpp
+             * idFrom:        BufferID
+             *
+             * Usage Note: By the time this notification is handled, the file that used to be referenced by BufferID is no longer available
+             * (unless the same file was open in both Views, for example by having been cloned to the other View).
+             * If the plugin needs to do any processing regarding the actual file that was closed (including getting its path or other meta-information),
+             * the plugin will need to respond to NPPN_FILEBEFORECLOSE and store the information; it can then use that stored information while handling this notification.
+             **/
 
             const HWND npp_hwnd = static_cast<HWND>(notify.nmhdr.hwndFrom);
             const uintptr_t buffer_id = static_cast<uintptr_t>(notify.nmhdr.idFrom);
@@ -330,11 +366,33 @@ namespace nppdoom
         }
         NPPDOOM_LOG_INFO(L"IWAD = {}", iwad->get_name());
 
+        /**
+         * https://npp-user-manual.org/docs/plugin-communication/#2072nppm_menucommand
+         * [2072] NPPM_MENUCOMMAND
+         * Calls all possible Notepad++ menu commands.
+         *
+         * Parameters:
+         *
+         * wParam [in]    int, must be zero.
+         * lParam [in]    int commandID, see menuCmdID.h for all possible values.
+         * Return value:  Returns True
+         **/
         ::SendMessageW(npp, NPPM_MENUCOMMAND, 0, IDM_FILE_NEW);
 
-        // https://npp-user-manual.org/docs/plugin-communication/#2084-nppm-getcurrentbufferid
+        // https://npp-user-manual.org/docs/plugin-communication/#2084nppm_getcurrentbufferid
         const uintptr_t canvas_buffer_id = static_cast<uintptr_t>(::SendMessageW(npp, NPPM_GETCURRENTBUFFERID, 0, 0));
 
+        /**
+         * https://npp-user-manual.org/docs/plugin-communication/#2139nppm_setuntitledname
+         * [2139] NPPM_SETUNTITLEDNAME
+         * Rename the tab name for an untitled tab.
+         *
+         * Parameters:
+         *
+         * wParam [in]    UINT_PTR id - BufferID of the tab.
+         * lParam [in]    wchar_t* newName - the desired new name of the tab
+         * Return value:  Return TRUE upon success; FALSE upon failure
+         **/
         // Name the tab. `NPPM_SETUNTITLEDNAME` needs Notepad++ 8.6.8 or later.
         if (!::SendMessageW(npp, NPPM_SETUNTITLEDNAME, static_cast<WPARAM>(canvas_buffer_id), reinterpret_cast<LPARAM>(NPPDOOM_NAME_WSTRING))) {
             NPPDOOM_LOG_DEBUG("NPPM_SETUNTITLEDNAME failed, tab keeps its default name");

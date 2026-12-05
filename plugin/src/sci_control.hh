@@ -8,6 +8,12 @@
 #include <string_view>
 #include <utility>
 
+// Scintilla keeps windows and documents apart.
+//   window   : shows one document at a time (`SCI_SETDOCPOINTER` swaps it). Holds how it looks:
+//              style table, indicator definitions, zoom, scrolling, margins
+//   document : can be shown in several windows. Holds what is written:
+//              text, style number per byte, indicator values, undo history, read-only state
+
 // Ref: Scintilla 5.3.2 as bundled in Notepad++ 8.4.8
 //      https://github.com/notepad-plus-plus/notepad-plus-plus/tree/ac8782db133f3a1b18bfab1c12c7e52b15b8aaaf/scintilla/include (`ScintillaCall.h`, `ScintillaTypes.h`)
 namespace nppdoom::npp_utils::sci
