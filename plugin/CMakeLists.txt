@@ -22,6 +22,8 @@ target_sources(${TARGET_NAME} PRIVATE
     "src/plugin.hh"
     "src/plugin_config.cc"
     "src/plugin_config.hh"
+    "src/about_dialog.cc"
+    "src/about_dialog.hh"
     "src/doom_session.cc"
     "src/doom_session.hh"
     "src/exception_guard.hh"

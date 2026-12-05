@@ -222,6 +222,8 @@ namespace nppdoom
 
     void show_settings_dialog(const settings_dialog_options& opts)
     {
+        const INITCOMMONCONTROLSEX controls{ sizeof(INITCOMMONCONTROLSEX), ICC_LINK_CLASS };    // for the SysLink control
+        ::InitCommonControlsEx(&controls);
         dialog_state state{ opts };
         if (::DialogBoxParamW(
             opts.dll_instance, 
