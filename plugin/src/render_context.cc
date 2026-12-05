@@ -33,7 +33,7 @@ namespace nppdoom
             highlight,      // `mono` with entities coloured by kind
             true_color,     // glyphs in the picture colours, on black
             backdrop,       // `true_color` over dark colour boxes
-            surface_debug,  // colour blocks of what each cell shows, no glyphs
+            gbuffer,        // colour blocks of what each cell shows, no glyphs
         };
 
         // DOOM's 320x200 frame is meant for a 4:3 screen.
@@ -56,7 +56,7 @@ namespace nppdoom
             case render_mode::highlight:     return "highlight";
             case render_mode::true_color:    return "true color";
             case render_mode::backdrop:      return "backdrop";
-            case render_mode::surface_debug: return "surface debug";
+            case render_mode::gbuffer:       return "g-buffer";
             case render_mode::mono:
             default:                         return "mono";
             }
@@ -190,7 +190,7 @@ namespace nppdoom
             bool _caret_line_set{ false };
         };
 
-        // Keeps the layout of every visible line between paints, for the surface debug view whose text never changes.
+        // Keeps the layout of every visible line between paints, for the G-buffer view, whose text never changes.
         // NOTE: Hiding the text style instead would give it zero width, and the indicator boxes would vanish with it.
         class sci_page_layout_cache final
         {
@@ -252,7 +252,6 @@ namespace nppdoom
         // Frames
         void present(const ::mj_frame_t& frame) noexcept;
         void cycle_render_mode(int step);
-        void toggle_surface_debug() { _surface_debug = !_surface_debug; }
 
     private:
         // Text grid
@@ -306,7 +305,6 @@ namespace nppdoom
 
         render_mode _applied_mode{ render_mode::mono };    // plain text until the first frame
         render_mode _chosen_mode{ kDefaultRenderMode };    // set up by the next frame, inside its redraw lock
-        bool _surface_debug{ false };                      // shown instead of `_chosen_mode`
         bool _dark_background{ false };
         bool _highlight_styles_dark{ false };              // `_dark_background` the highlight styles were made for
 
@@ -380,7 +378,7 @@ namespace nppdoom
 
     void render_context::impl::resume()
     {
-        if (_applied_mode == render_mode::surface_debug) {
+        if (_applied_mode == render_mode::gbuffer) {
             _page_layout_cache.enable(_editor);
         }
         this->_apply_render_mode_styles();
@@ -420,9 +418,9 @@ namespace nppdoom
         kGlobalExceptionGuard.invoke("frame drawing", [&] {
             this->_update_dark_background();
             this->_ensure_grid();
-            this->_switch_render_mode(_surface_debug ? render_mode::surface_debug : _chosen_mode);
+            this->_switch_render_mode(_chosen_mode);
             setup_tp = steady_clock::now();
-            converted_tp = _applied_mode == render_mode::surface_debug
+            converted_tp = _applied_mode == render_mode::gbuffer
                 ? this->_draw_color_cells(frame)
                 : this->_draw_frame_text(frame);
             // "Scroll beyond last line" still lets the view scroll past the frame.
@@ -446,11 +444,10 @@ namespace nppdoom
 
     void render_context::impl::cycle_render_mode(const int step)
     {
-        constexpr std::array kCycle{ render_mode::mono, render_mode::highlight, render_mode::true_color, render_mode::backdrop };
+        constexpr std::array kCycle{ render_mode::mono, render_mode::highlight, render_mode::true_color, render_mode::backdrop, render_mode::gbuffer };
         constexpr int count = static_cast<int>(kCycle.size());
         const int at = static_cast<int>(std::find(kCycle.begin(), kCycle.end(), _chosen_mode) - kCycle.begin());
         _chosen_mode = kCycle[static_cast<size_t>(((at + step) % count + count) % count)];
-        _surface_debug = false;     // also closes the surface debug view
     }
 
 
@@ -655,7 +652,7 @@ namespace nppdoom
         }
     }
 
-    // Opaque boxes, under the text for the backdrop and over the spaces for the surface debug view.
+    // Opaque boxes, under the text for the backdrop and over the spaces for the G-buffer view.
     // Not restored, as the indicator is ours.
     void render_context::impl::_apply_block_indicator_style()
     {
@@ -678,7 +675,7 @@ namespace nppdoom
         else if (is_true_color_mode(_applied_mode)) {
             this->_apply_true_color_styles();
         }
-        if (_applied_mode == render_mode::backdrop || _applied_mode == render_mode::surface_debug) {
+        if (_applied_mode == render_mode::backdrop || _applied_mode == render_mode::gbuffer) {
             this->_apply_block_indicator_style();
         }
     }
@@ -704,12 +701,12 @@ namespace nppdoom
             _editor.set_indicator_current(_block_indicator_id);
             _editor.indicator_clear_range(0, _editor.get_length());
         }
-        if (mode == render_mode::surface_debug) {
+        if (mode == render_mode::gbuffer) {
             this->_fill_text_cells(' ');
             this->_replace_whole_document();
             _page_layout_cache.enable(_editor);
         }
-        else if (old_mode == render_mode::surface_debug) {
+        else if (old_mode == render_mode::gbuffer) {
             _editor.set_indicator_current(_block_indicator_id);
             _editor.indicator_clear_range(0, _editor.get_length());
             _page_layout_cache.disable(_editor);
@@ -841,7 +838,7 @@ namespace nppdoom
         }
     }
 
-    // Paints one colour per cell for the surface debug view.
+    // Paints one colour per cell for the G-buffer view.
     steady_clock::time_point render_context::impl::_draw_color_cells(const ::mj_frame_t& frame)
     {
         const size_t cell_count = static_cast<size_t>(_cols) * _rows;
@@ -857,8 +854,8 @@ namespace nppdoom
             const auto pixels = rasterizer::slice_row(_cell_pixels, _cols, y);
             for (int x = 0; x < _cols; ++x) {
                 const size_t i = static_cast<size_t>(x);
-                const auto color = rasterizer::surface_debug_color(gb, rasterizer::cell_pixel_rect(gb, grid, x, y));
-                values[i] = color ? (SC_INDICVALUEBIT | *color) : quantize_to_indicator_value(pixels[i]);  // 2D parts show their picture colour
+                const auto color = rasterizer::gbuffer_color(gb, grid, x, y);
+                values[i] = color ? (SC_INDICVALUEBIT | *color) : quantize_to_indicator_value(pixels[i]);  // the rest shows its picture colour
             }
         }
         const steady_clock::time_point converted_tp = steady_clock::now();
@@ -945,6 +942,5 @@ namespace nppdoom
 
     void render_context::present(const ::mj_frame_t& frame) noexcept { _impl->present(frame); }
     void render_context::cycle_render_mode(const int step) { _impl->cycle_render_mode(step); }
-    void render_context::toggle_surface_debug() { _impl->toggle_surface_debug(); }
 
 } // namespace

@@ -72,6 +72,17 @@ namespace nppdoom::rasterizer
 
             // Line specials that end the level. (switch 11, 51; walk-over 52, 124)
             constexpr bool is_exit_special(const uint16_t special) { return special == 11 || special == 51 || special == 52 || special == 124; }
+
+            // The key a locked door needs, by its line special. (manual 26-28, 32-34; switch or shot 99, 133-137)
+            constexpr std::optional<cell_look> locked_door_key(const uint16_t special)
+            {
+                switch (special) {
+                case 26: case 32: case 99: case 133:  return cell_look::key_blue;
+                case 27: case 34: case 136: case 137: return cell_look::key_yellow;
+                case 28: case 33: case 134: case 135: return cell_look::key_red;
+                default:                              return std::nullopt;
+                }
+            }
         }
 
         // Pickups go by sprite, as in `P_TouchSpecialThing`. Everything else goes by its current flags.
@@ -448,33 +459,56 @@ namespace nppdoom::rasterizer
         }
     }
 
-    // Walls, floors and ceilings as a view-space normal map, the rest by look.
-    std::optional<uint32_t> surface_debug_color(const gbuffer_view& gb, const pixel_rect& rect)
+    // The map as a view-space normal map, doors and exits in fixed colours, and locked doors and exits striped.
+    std::optional<uint32_t> gbuffer_color(const gbuffer_view& gb, const text_grid& grid, const int x, const int y)
     {
-        const cell_info cell = read_cell(gb, rect);
-        if (cell.look == cell_look::overlay) { return std::nullopt; }
+        // Map colour = kNormalMid + kNormalScale * normal. (0.5 and 0.5 give the usual (n + 1) / 2)
+        constexpr double kNormalMid{ 0.50 }, kNormalScale{ 0.30 };
+        // Fixed colours as 0xRRGGBB, in tones that sit with the normal map.
+        constexpr uint32_t kDoor{ 0xE6E6E6 };       // doors, switches and lifts that need no key
+        constexpr uint32_t kBlueKeyDoor{ 0x4D66FF }, kYellowKeyDoor{ 0xFFE659 }, kRedKeyDoor{ 0xFF4D4D };
+        constexpr uint32_t kExit{ 0xF259F2 };
+        constexpr uint32_t kSky{ 0x333366 };
+        constexpr double kStripeShade{ 0.35 };      // every other row of a striped cell
 
+        const pixel_rect rect = cell_pixel_rect(gb, grid, x, y);
+        const cell_info cell = read_cell(gb, rect);
         double r = 0.0, g = 0.0, b = 0.0;
-        if (cell.look == cell_look::monster) { r = 0.70; g = 0.05; b = 0.05; }
-        else if (cell.look == cell_look::floor) { r = 0.50; g = 1.00; b = 0.50; }
-        else if (cell.look == cell_look::ceiling) { r = 0.50; g = 0.00; b = 0.50; }
-        else if (cell.look == cell_look::sky) { r = 0.20; g = 0.20; b = 0.40; }
-        else if (cell.look == cell_look::wall) {
+        // The normal is in view space: x to the right of the screen, y up, z towards the viewer.
+        const auto from_normal = [&](const double nx, const double ny, const double nz) {
+            r = kNormalMid + kNormalScale * nx;
+            g = kNormalMid + kNormalScale * ny;
+            b = kNormalMid + kNormalScale * nz;
+        };
+        const auto from_rgb = [&](const uint32_t rgb) {
+            r = ((rgb >> 16) & 0xFF) / 255.0;
+            g = ((rgb >> 8) & 0xFF) / 255.0;
+            b = (rgb & 0xFF) / 255.0;
+        };
+        bool striped = false;
+        switch (cell.look) {
+        case cell_look::floor:      from_normal(0.0, 1.0, 0.0); break;
+        case cell_look::ceiling:    from_normal(0.0, -1.0, 0.0); break;
+        case cell_look::wall: {
+            // Walls stand upright, so their normal is level and the facing angle is all of it.
             const double a = cell.facing * (2.0 * std::numbers::pi / 256.0);
-            r = 0.5 + 0.5 * std::sin(a);
-            g = 0.5;
-            b = 0.5 + 0.5 * std::cos(a);
+            from_normal(std::sin(a), 0.0, std::cos(a));
+            break;
         }
-        else {
-            // As in the highlight mode, over a dark grey and with white as the editor text colour.
-            const uint32_t rgb = kLookColors[static_cast<size_t>(cell.look)];
-            const double tone = kLookTones[static_cast<size_t>(cell.look)];
-            const auto lift = [tone](const double c) { return 0.25 + (c - 0.25) * tone; };
-            r = lift(rgb ? ((rgb >> 16) & 0xFF) / 255.0 : 1.0);
-            g = lift(rgb ? ((rgb >> 8) & 0xFF) / 255.0 : 1.0);
-            b = lift(rgb ? (rgb & 0xFF) / 255.0 : 1.0);
+        case cell_look::sky:        from_rgb(kSky); break;
+        case cell_look::usable: {
+            const unsigned index = static_cast<unsigned>(cell.id & MJ_SURFACE_INDEX_MASK);
+            const std::optional<cell_look> key = index < gb.lines.size() ? doom::locked_door_key(gb.lines[index].special) : std::nullopt;
+            if (!key) { from_rgb(kDoor); break; }
+            from_rgb(*key == cell_look::key_blue ? kBlueKeyDoor : *key == cell_look::key_yellow ? kYellowKeyDoor : kRedKeyDoor);
+            striped = true;
+            break;
         }
-        const double shade = outline_glyph(gb, rect) ? 0.6 : 1.0;
+        case cell_look::exit:       from_rgb(kExit); striped = true; break;
+        default:                    return std::nullopt;
+        }
+        double shade = outline_glyph(gb, rect) ? 0.6 : 1.0;
+        if (striped && y % 2 != 0) { shade *= kStripeShade; }   // so they stand out from walls of a similar colour
         const auto channel = [shade](const double c) { return static_cast<uint32_t>(std::clamp(c * shade * 255.0 + 0.5, 0.0, 255.0)); };
         return channel(r) | (channel(g) << 8) | (channel(b) << 16);
     }

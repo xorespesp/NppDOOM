@@ -97,11 +97,9 @@ namespace nppdoom
             doom->post_key(*key, (ch && *ch >= L' ' && *ch < 0x7F) ? *ch : 0, true);    // DOOM knows printable ASCII only
             return true;
         }
-        // `.` / `,`: next / previous render mode, F12: surface debug view. (on the first keydown, not on autorepeat)
         switch (vk) {
         case VK_OEM_PERIOD: if (!repeated) { doom->cycle_render_mode(1); } return true;
         case VK_OEM_COMMA:  if (!repeated) { doom->cycle_render_mode(-1); } return true;
-        case VK_F12:        if (!repeated) { doom->toggle_surface_debug(); } return true;
         default:            return npp_utils::sci::is_editing_key(vk);    // block keys that would edit the canvas or move its caret
         }
     }

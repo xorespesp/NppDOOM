@@ -51,7 +51,6 @@ namespace nppdoom
         void present(const ::mj_frame_t& frame) noexcept;
 
         void cycle_render_mode(int step);
-        void toggle_surface_debug();
 
     private:
         class impl;

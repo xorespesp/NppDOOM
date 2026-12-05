@@ -87,7 +87,6 @@ namespace nppdoom
         void reapply_view_settings();
 
         void cycle_render_mode(const int step) { _render_ctx.cycle_render_mode(step); }
-        void toggle_surface_debug() { _render_ctx.toggle_surface_debug(); }
 
     private:
         std::atomic_bool _paused{ true }; // no engine ticks

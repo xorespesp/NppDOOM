@@ -277,8 +277,8 @@ namespace nppdoom::rasterizer
     // Writes the frame as text into `grid`, given its `cells` from `read_cells` and the picture brightness of each cell.
     void write_glyphs(const gray_image& cell_brightness, const gbuffer_view& gb, const text_grid& grid, std::span<const cell_info> cells, const glyph_options& opt);
 
-    // Surface debug view colour of one cell as 0xBBGGRR, none for 2D parts.
-    std::optional<uint32_t> surface_debug_color(const gbuffer_view& gb, const pixel_rect& rect);
+    // G-buffer view colour of cell `x`, `y` of `grid` as 0xBBGGRR. None for 2D parts, things and the weapon in hand.
+    std::optional<uint32_t> gbuffer_color(const gbuffer_view& gb, const text_grid& grid, int x, int y);
 
 
     //

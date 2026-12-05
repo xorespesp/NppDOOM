@@ -53,7 +53,7 @@ The game opens in a new document tab. Switching to another tab pauses it, and cl
 | <kbd>←</kbd> <kbd>→</kbd> | Turn | <kbd>Shift</kbd> | Run |
 | <kbd>1</kbd> to <kbd>7</kbd> | Weapons | <kbd>Tab</kbd> | Map |
 | <kbd>Esc</kbd> <kbd>Enter</kbd> | Menu | <kbd>-</kbd> <kbd>=</kbd> | View size |
-| <kbd>.</kbd> <kbd>,</kbd> | Switch render mode | <kbd>F12</kbd> | Toggle G-buffer view |
+| <kbd>.</kbd> <kbd>,</kbd> | Switch render mode | | |
 
 Classic cheat codes like IDDQD work too.
 
